@@ -1,0 +1,15 @@
+# Desktop
+desktop/node_modules/
+desktop/dist/
+desktop/vendor/
+# Android
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,41 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' pulse: data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+<link rel="stylesheet" href="style.css" />
+<style>
+  html, body { background: #15151c; }
+  body { -webkit-app-region: drag; display: flex; align-items: center; gap: 12px; padding: 12px; height: 100vh; border-radius: 0; position: relative; overflow: hidden; }
+  .bgart { position: absolute; inset: -30px; background-size: cover; background-position: center; filter: blur(30px) brightness(.35) saturate(1.4); z-index: 0; }
+  .wrap { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; width: 100%; }
+  .art { width: 82px; height: 82px; border-radius: 12px; box-shadow: 0 8px 24px #0008; }
+  .col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .t { font-weight: 700; } .a { color: var(--dim); font-size: 12px; }
+  .line { font-size: 12px; color: var(--accent); min-height: 16px; }
+  .controls { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 4px; }
+  .controls .playbtn { width: 34px; height: 34px; }
+  .bar { margin: 2px 0 0; height: 3px; cursor: pointer; -webkit-app-region: no-drag; }
+  .corner { position: absolute; top: 4px; right: 4px; z-index: 2; -webkit-app-region: no-drag; display: flex; }
+  .corner .iconbtn { width: 26px; height: 26px; }
+</style></head>
+<body>
+  <div class="bgart" id="bg"></div>
+  <div class="corner">
+    <button class="iconbtn" id="expand" title="Back to full player"><svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg></button>
+  </div>
+  <div class="wrap">
+    <div class="art" id="art"></div>
+    <div class="col">
+      <div class="t ellipsis" id="t">Nothing playing</div>
+      <div class="a ellipsis" id="a"></div>
+      <div class="line ellipsis" id="line"></div>
+      <div class="controls">
+        <button class="iconbtn" data-c="prev"><svg class="icon" viewBox="0 0 24 24"><path d="M18 6.5v11a1 1 0 0 1-1.55.83l-7.5-5.5a1 1 0 0 1 0-1.66l7.5-5.5A1 1 0 0 1 18 6.5zM6 6h2v12H6z"/></svg></button>
+        <button class="playbtn" data-c="toggle"><svg class="icon" viewBox="0 0 24 24"><path id="pp" d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.29-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></button>
+        <button class="iconbtn" data-c="next"><svg class="icon" viewBox="0 0 24 24"><path d="M6 6.5v11a1 1 0 0 0 1.55.83l7.5-5.5a1 1 0 0 0 0-1.66l-7.5-5.5A1 1 0 0 0 6 6.5zM16 6h2v12h-2z"/></svg></button>
+        <button class="iconbtn" data-c="like" id="like"><svg class="icon" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
+      </div>
+      <div class="bar" id="bar"><i id="prog" style="width:0%"></i></div>
+    </div>
+  </div>
+  <script src="mini.js"></script>
+</body></html>

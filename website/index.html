@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulse — paste a link, keep the song, sing every word</title>
+<meta name="description" content="Pulse turns YouTube, SoundCloud and Spotify links into a clean music library with time-synced lyrics that work offline. Windows, macOS, Linux and Android, synced over Wi-Fi.">
+<meta property="og:title" content="Pulse">
+<meta property="og:description" content="A music player with downloads, offline synced lyrics, playlists and Wi-Fi sync between phone and computer.">
+<meta property="og:image" content="screenshots/now-playing.png">
+<link rel="icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0b0b0f}
+a{color:#c9c0ff}a:hover{color:#ffffff}
+h1,h2,h3{font-family:'Space Grotesk',Inter,system-ui,sans-serif}
+</style>
+<style>html{scroll-behavior:smooth}img{max-width:100%}@media (max-width:700px){img[alt^="The Pulse mini player"]{display:none}.topnav{visibility:hidden}}</style>
+</head>
+<body>
+<div style="background: #0b0b0f; color: #f3f3f7; font-family: Inter, system-ui, sans-serif; font-size: 16px; line-height: 1.6; min-height: 100vh; overflow: hidden">
+
+<!-- Nav -->
+<header style="max-width: 1200px; margin: 0 auto; padding: 22px 24px; display: flex; align-items: center; gap: 28px; flex-wrap: wrap">
+  <a href="#top" style="display: flex; align-items: center; gap: 10px; color: #f3f3f7; text-decoration: none; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 22px">
+    <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" rx="7" fill="#1a1630"></rect><path d="M3.5 13h2.6l2-5.2 3.4 10.4 2.6-7.6 1.6 2.4h4.8" fill="none" stroke="#9d8cff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+    Pulse
+  </a>
+  <nav class="topnav" style="display: flex; gap: 26px; flex: 1; flex-wrap: wrap; font-size: 15px">
+    <a href="#features" style="color: #a9a9b8; text-decoration: none">Features</a>
+    <a href="#lyrics" style="color: #a9a9b8; text-decoration: none">Lyrics</a>
+    <a href="#sync" style="color: #a9a9b8; text-decoration: none">Phone + desktop</a>
+    <a href="#faq" style="color: #a9a9b8; text-decoration: none">FAQ</a>
+  </nav>
+  <a href="#download" style="background: #9d8cff; color: #14102e; padding: 11px 20px; border-radius: 999px; font-weight: 700; text-decoration: none; font-size: 15px">Download</a>
+</header>
+
+<!-- Hero -->
+<section id="top" style="max-width: 1200px; margin: 0 auto; padding: 64px 24px 40px; text-align: center; position: relative">
+  <div style="position: absolute; left: 50%; top: 40px; width: 900px; height: 520px; transform: translateX(-50%); background: radial-gradient(closest-side, rgba(157,140,255,0.22), transparent); pointer-events: none"></div>
+  <p style="position: relative; margin: 0 0 18px; display: inline-block; padding: 6px 14px; border: 1px solid #2a2a36; border-radius: 999px; color: #c9c0ff; font-size: 14px; font-weight: 600">Windows · macOS · Linux · Android</p>
+  <h1 style="position: relative; margin: 0 auto; max-width: 900px; font-size: clamp(44px, 7vw, 84px); line-height: 1.02; letter-spacing: -2.5px; font-weight: 700">Paste a link.<br>Keep the song.<br><span style="color: #9d8cff">Sing every word.</span></h1>
+  <p style="position: relative; margin: 26px auto 0; max-width: 640px; font-size: 19px; color: #a9a9b8">Pulse turns YouTube, SoundCloud and Spotify links into a clean music library, with time-synced lyrics that work offline. Sleek on your desktop, snappy on your phone.</p>
+  <div style="position: relative; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 34px">
+    <a href="#download" style="display: inline-flex; align-items: center; gap: 10px; background: #9d8cff; color: #14102e; padding: 16px 28px; border-radius: 999px; font-weight: 700; text-decoration: none; font-size: 17px">
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+      Download for desktop</a>
+    <a href="#download" style="display: inline-flex; align-items: center; gap: 10px; background: #1e1e27; color: #f3f3f7; padding: 16px 28px; border-radius: 999px; font-weight: 700; text-decoration: none; font-size: 17px; border: 1px solid #2a2a36">Get the Android app</a>
+  </div>
+  <p style="position: relative; margin: 18px 0 0; color: #8a8a99; font-size: 14px">Free · No account · Your files stay yours</p>
+
+  <div style="position: relative; margin: 64px auto 0; max-width: 1100px">
+    <img src="screenshots/now-playing.png" alt="Pulse playing a song full screen, with the current lyric line highlighted" style="display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid #2a2a36; box-shadow: 0 40px 120px rgba(0,0,0,0.7), 0 0 0 8px rgba(255,255,255,0.02)">
+    <img src="screenshots/mini-player.png" alt="The Pulse mini player, floating on top of other windows" style="position: absolute; right: -28px; bottom: -36px; width: 34%; max-width: 360px; height: auto; border-radius: 14px; border: 1px solid #3a3a48; box-shadow: 0 24px 60px rgba(0,0,0,0.8)">
+  </div>
+</section>
+
+<!-- How it works -->
+<section style="max-width: 1200px; margin: 0 auto; padding: 110px 24px 40px">
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px">
+    <div style="padding: 28px; background: #15151c; border: 1px solid #22222c; border-radius: 20px">
+      <p style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700; color: #9d8cff">01</p>
+      <h3 style="margin: 10px 0 8px; font-size: 22px">Search or paste</h3>
+      <p style="margin: 0; color: #a9a9b8">Search YouTube and SoundCloud inside the app, paste any link, or share one straight from another app. Whole playlists too.</p>
+    </div>
+    <div style="padding: 28px; background: #15151c; border: 1px solid #22222c; border-radius: 20px">
+      <p style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700; color: #9d8cff">02</p>
+      <h3 style="margin: 10px 0 8px; font-size: 22px">Audio only, best quality</h3>
+      <p style="margin: 0; color: #a9a9b8">Pulse grabs the best audio stream as-is, no video and no re-encoding, and names it Artist – Title. Spotify tracks are matched by length.</p>
+    </div>
+    <div style="padding: 28px; background: #15151c; border: 1px solid #22222c; border-radius: 20px">
+      <p style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700; color: #9d8cff">03</p>
+      <h3 style="margin: 10px 0 8px; font-size: 22px">Lyrics, found for you</h3>
+      <p style="margin: 0; color: #a9a9b8">Synced lyrics are fetched automatically and saved offline, as a .lrc file next to every song.</p>
+    </div>
+  </div>
+</section>
+
+<!-- Lyrics showcase -->
+<section id="lyrics" style="max-width: 1200px; margin: 0 auto; padding: 90px 24px 40px; display: flex; flex-wrap: wrap; gap: 56px; align-items: center">
+  <div style="flex: 1 1 380px; min-width: 0">
+    <p style="margin: 0 0 12px; color: #9d8cff; font-weight: 700; font-size: 14px; letter-spacing: 1.5px; text-transform: uppercase">Synced lyrics</p>
+    <h2 style="margin: 0; font-size: clamp(34px, 4.4vw, 52px); line-height: 1.05; letter-spacing: -1.5px">Lyrics that keep time with the music.</h2>
+    <p style="margin: 20px 0 0; color: #a9a9b8; font-size: 18px">The current line lights up as it's sung. Click any line to jump there. If a song's lyrics run early or late, nudge them by a quarter-second and Pulse remembers.</p>
+    <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 30px; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 26px; line-height: 1.3">
+      <span style="color: #9a9aa8">Second line rolls in</span>
+      <span style="color: #ffffff">And again, one more time</span>
+      <span style="color: #74747f">Fading out slowly</span>
+    </div>
+  </div>
+  <div style="flex: 1 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 18px">
+    <div style="padding: 26px 30px; border-radius: 20px; background: linear-gradient(180deg, #1a1630, #0f0f15); border: 1px solid #2a2a36">
+      <p style="margin: 0 0 6px; font-size: 13px; color: #8a8a99; font-weight: 600">Desktop lyrics</p>
+      <p style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 34px; font-weight: 700; line-height: 1.2; color: #ffffff">Here comes the <span style="color: #9d8cff">hook</span></p>
+      <p style="margin: 8px 0 0; color: #a9a9b8">A floating karaoke line on top of everything you do, filling with colour as it's sung. Lock it and your clicks pass straight through.</p>
+    </div>
+    <img src="screenshots/palette.png" alt="The Pulse command palette" style="display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid #2a2a36">
+  </div>
+</section>
+
+<!-- Features -->
+<section id="features" style="max-width: 1200px; margin: 0 auto; padding: 110px 24px 30px">
+  <h2 style="margin: 0; max-width: 720px; font-size: clamp(34px, 4.4vw, 52px); line-height: 1.05; letter-spacing: -1.5px">Everything a music app should do. Then some.</h2>
+  <div style="margin-top: 44px; display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px">
+    <div style="padding: 24px; background: #15151c; border-radius: 18px; border: 1px solid #22222c">
+      <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 11h11M4 16h7M17 6v10.5a2.5 2.5 0 1 1-2-2.45" fill="none" stroke="#9d8cff" stroke-width="2" stroke-linecap="round"></path></svg>
+      <h3 style="margin: 14px 0 6px; font-size: 19px">Playlists</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px">Drag songs in, reorder, export as .m3u. Download a playlist and it arrives as one, in order.</p>
+    </div>
+    <div style="padding: 24px; background: #15151c; border-radius: 18px; border: 1px solid #22222c">
+      <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16" fill="none" stroke="#3a3a48" stroke-width="2" stroke-linecap="round"></path><path d="M3 9h4M10 15h4M17 7h4" fill="none" stroke="#9d8cff" stroke-width="2.4" stroke-linecap="round"></path></svg>
+      <h3 style="margin: 14px 0 6px; font-size: 19px">10-band equalizer</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px">Presets, preamp, playback speed, and a sleep timer that fades out gently.</p>
+    </div>
+    <div style="padding: 24px; background: #15151c; border-radius: 18px; border: 1px solid #22222c">
+      <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="#9d8cff" stroke-width="2"></rect><path d="M7 15h5" stroke="#9d8cff" stroke-width="2" stroke-linecap="round"></path></svg>
+      <h3 style="margin: 14px 0 6px; font-size: 19px">Mini player</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px">A tiny always-on-top window with the current lyric, plus tray controls and media keys.</p>
+    </div>
+    <div style="padding: 24px; background: #15151c; border-radius: 18px; border: 1px solid #22222c">
+      <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="#9d8cff" stroke-width="2"></circle><path d="m16 16 4.5 4.5" stroke="#9d8cff" stroke-width="2" stroke-linecap="round"></path></svg>
+      <h3 style="margin: 14px 0 6px; font-size: 19px">Command palette</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px">Ctrl+K, type a few letters, play anything or run any command. Ctrl+V anywhere downloads a copied link.</p>
+    </div>
+    <div style="padding: 24px; background: #15151c; border-radius: 18px; border: 1px solid #22222c">
+      <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2.5h6.5A2.5 2.5 0 0 1 21 10v6.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" fill="none" stroke="#9d8cff" stroke-width="2" stroke-linejoin="round"></path></svg>
+      <h3 style="margin: 14px 0 6px; font-size: 19px">Bring your own music</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px">Drop files or folders in. Your Music/Pulse folder is watched, so anything copied there just appears.</p>
+    </div>
+    <div style="padding: 24px; background: #15151c; border-radius: 18px; border: 1px solid #22222c">
+      <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="#9d8cff" stroke-width="2"></circle><circle cx="12" cy="12" r="3" fill="#9d8cff"></circle></svg>
+      <h3 style="margin: 14px 0 6px; font-size: 19px">Colour from the cover</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px">The whole app tints to the artwork that's playing, with a visualizer behind the lyrics.</p>
+    </div>
+    <div style="padding: 24px; background: #15151c; border-radius: 18px; border: 1px solid #22222c">
+      <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" fill="none" stroke="#9d8cff" stroke-width="2" stroke-linecap="round"></path></svg>
+      <h3 style="margin: 14px 0 6px; font-size: 19px">Insights</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px">Top artists, time listened, and how much of your library has lyrics.</p>
+    </div>
+    <div style="padding: 24px; background: #15151c; border-radius: 18px; border: 1px solid #22222c">
+      <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.35-5.65M20 4v4.5h-4.5" fill="none" stroke="#9d8cff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+      <h3 style="margin: 14px 0 6px; font-size: 19px">Keeps itself working</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px">The download engine updates itself, and retries with the newest build if a site changes.</p>
+    </div>
+  </div>
+  <div style="margin-top: 22px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px">
+    <img src="screenshots/equalizer.png" alt="The Pulse equalizer, speed and sleep timer" style="display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid #2a2a36">
+    <img src="screenshots/search.png" alt="Searching SoundCloud in Pulse" style="display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid #2a2a36">
+    <img src="screenshots/insights.png" alt="The Pulse insights page" style="display: block; width: 100%; height: auto; border-radius: 16px; border: 1px solid #2a2a36">
+  </div>
+</section>
+
+<!-- Phone + desktop -->
+<section id="sync" style="max-width: 1200px; margin: 0 auto; padding: 110px 24px 40px">
+  <div style="padding: 48px; border-radius: 28px; background: linear-gradient(135deg, #191530, #101016 60%); border: 1px solid #2a2a36; display: flex; flex-wrap: wrap; gap: 40px; align-items: center">
+    <div style="flex: 1 1 420px; min-width: 0">
+      <h2 style="margin: 0; font-size: clamp(30px, 3.6vw, 44px); line-height: 1.08; letter-spacing: -1.2px">Your phone and your computer, in sync.</h2>
+      <p style="margin: 18px 0 0; color: #a9a9b8; font-size: 17px">Pair once with a 6-digit code. Songs, lyrics, liked songs and playlists then sync both ways over your Wi-Fi, never through the internet. Both apps keep plain files in Music/Pulse, with a .lrc beside each song, so your music is never locked in.</p>
+    </div>
+    <div style="flex: 1 1 340px; min-width: 0; font-family: ui-monospace, 'Cascadia Code', Menlo, monospace; font-size: 14px; background: #0b0b0f; border: 1px solid #2a2a36; border-radius: 16px; padding: 22px; line-height: 1.9; color: #a9a9b8">
+      <div style="color: #f3f3f7">Music/Pulse/</div>
+      <div>├─ Daft Punk - One More Time.m4a</div>
+      <div>├─ <span style="color: #9d8cff">Daft Punk - One More Time.lrc</span></div>
+      <div>├─ ODESZA - Say My Name.opus</div>
+      <div>└─ <span style="color: #9d8cff">ODESZA - Say My Name.lrc</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- Download -->
+<section id="download" style="max-width: 1200px; margin: 0 auto; padding: 110px 24px 40px">
+  <h2 style="margin: 0; text-align: center; font-size: clamp(34px, 4.4vw, 52px); letter-spacing: -1.5px">Get Pulse</h2>
+  <p style="margin: 12px auto 0; text-align: center; color: #a9a9b8; max-width: 560px">Free, no sign-up. Pick your platform.</p>
+  <div style="margin-top: 40px; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px">
+    <div style="padding: 26px; background: #15151c; border: 1px solid #22222c; border-radius: 20px; display: flex; flex-direction: column; gap: 10px">
+      <h3 style="margin: 0; font-size: 22px">Windows</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">Windows 10 and 11, 64-bit. Installer or portable zip.</p>
+      <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="text-align: center; background: #9d8cff; color: #14102e; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download .exe</a>
+    </div>
+    <div style="padding: 26px; background: #15151c; border: 1px solid #22222c; border-radius: 20px; display: flex; flex-direction: column; gap: 10px">
+      <h3 style="margin: 0; font-size: 22px">macOS</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">Apple silicon and Intel. First launch: right-click → Open.</p>
+      <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="text-align: center; background: #9d8cff; color: #14102e; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download .dmg</a>
+    </div>
+    <div style="padding: 26px; background: #15151c; border: 1px solid #22222c; border-radius: 20px; display: flex; flex-direction: column; gap: 10px">
+      <h3 style="margin: 0; font-size: 22px">Linux</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">AppImage that runs anywhere, or a .deb for Debian and Ubuntu.</p>
+      <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="text-align: center; background: #9d8cff; color: #14102e; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download AppImage</a>
+    </div>
+    <div style="padding: 26px; background: #15151c; border: 1px solid #22222c; border-radius: 20px; display: flex; flex-direction: column; gap: 10px">
+      <h3 style="margin: 0; font-size: 22px">Android</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">Android 8 and newer. Allow "Install unknown apps" when asked.</p>
+      <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="text-align: center; background: #f3f3f7; color: #0b0b0f; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download .apk</a>
+    </div>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section id="faq" style="max-width: 860px; margin: 0 auto; padding: 110px 24px 60px">
+  <h2 style="margin: 0 0 30px; font-size: clamp(32px, 4vw, 46px); letter-spacing: -1.3px">Questions</h2>
+  <div style="display: flex; flex-direction: column">
+    <div style="padding: 22px 0; border-top: 1px solid #22222c">
+      <h3 style="margin: 0 0 6px; font-size: 19px">Which sites work?</h3>
+      <p style="margin: 0; color: #a9a9b8">YouTube, YouTube Music and SoundCloud links (songs and playlists), plus single Spotify tracks, which Pulse matches to the same song by title, artist and length.</p>
+    </div>
+    <div style="padding: 22px 0; border-top: 1px solid #22222c">
+      <h3 style="margin: 0 0 6px; font-size: 19px">Where do the lyrics come from?</h3>
+      <p style="margin: 0; color: #a9a9b8">From LRCLIB, a free, open lyrics database. You can also paste or edit lyrics yourself, synced or plain.</p>
+    </div>
+    <div style="padding: 22px 0; border-top: 1px solid #22222c">
+      <h3 style="margin: 0 0 6px; font-size: 19px">Why does my computer warn me on install?</h3>
+      <p style="margin: 0; color: #a9a9b8">The app isn't code-signed. On Windows choose More info → Run anyway; on a Mac, right-click the app and choose Open the first time.</p>
+    </div>
+    <div style="padding: 22px 0; border-top: 1px solid #22222c; border-bottom: 1px solid #22222c">
+      <h3 style="margin: 0 0 6px; font-size: 19px">Is downloading allowed?</h3>
+      <p style="margin: 0; color: #a9a9b8">Downloading may break a site's terms of use. Use Pulse for music you have the rights to, such as your own uploads or Creative Commons tracks.</p>
+    </div>
+  </div>
+</section>
+
+<footer style="max-width: 1200px; margin: 0 auto; padding: 30px 24px 50px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; color: #8a8a99; font-size: 14px">
+  <span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700; color: #f3f3f7">Pulse</span>
+  <span style="flex: 1">Made for people who sing along.</span>
+  <a href="https://github.com/Panos-Jr/Pulse" style="color: #a9a9b8">GitHub</a>
+  <a href="#top" style="color: #a9a9b8">Back to top ↑</a>
+</footer>
+</div>
+</body>
+</html>

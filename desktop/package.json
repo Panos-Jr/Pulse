@@ -1,0 +1,98 @@
+{
+  "name": "pulse-desktop",
+  "productName": "Pulse",
+  "version": "1.0.0",
+  "description": "Sleek music player: download from links, synced lyrics, playlists and Wi-Fi sync with your phone",
+  "main": "src/main/main.js",
+  "author": {
+    "name": "Panos-Jr",
+    "url": "https://github.com/Panos-Jr"
+  },
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "e2e": "node scripts/e2e.mjs",
+    "fetch-ytdlp": "node scripts/fetch-ytdlp.js",
+    "dist:linux": "node scripts/fetch-ytdlp.js linux && electron-builder --linux AppImage deb",
+    "dist:win": "node scripts/fetch-ytdlp.js win && electron-builder --win nsis zip",
+    "dist:mac": "node scripts/fetch-ytdlp.js mac && electron-builder --mac dmg zip --universal"
+  },
+  "dependencies": {
+    "bonjour-service": "^1.4.4",
+    "htm": "^3.1.1",
+    "music-metadata": "^10.6.0",
+    "preact": "^10.25.0"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.0"
+  },
+  "build": {
+    "appId": "dev.pulse.desktop",
+    "productName": "Pulse",
+    "copyright": "Pulse",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**",
+      "build/icon.png",
+      "build/tray*.png",
+      "package.json",
+      "!**/*.map",
+      "!**/*.d.ts"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/${os}",
+        "to": "bin"
+      }
+    ],
+    "asarUnpack": [],
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "Pulse-${version}-win-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "artifactName": "Pulse-Setup-${version}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "build/icon.png",
+      "category": "Audio",
+      "synopsis": "Music player with downloads and synced lyrics",
+      "maintainer": "Panos-Jr <Panos-Jr@users.noreply.github.com>",
+      "artifactName": "Pulse-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.music",
+      "artifactName": "Pulse-${version}-${arch}.${ext}"
+    },
+    "publish": null
+  },
+  "homepage": "https://github.com/Panos-Jr/Pulse",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Panos-Jr/Pulse.git",
+    "directory": "desktop"
+  }
+}

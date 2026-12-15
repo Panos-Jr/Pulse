@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+<style>
+  :root { --accent: #9d8cff; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif; user-select: none; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; -webkit-app-region: drag; border-radius: 18px; transition: background .2s; }
+  body.unlocked:hover { background: #0000004d; }
+  .line { position: relative; font-size: var(--fs, 34px); font-weight: 850; letter-spacing: -.5px; text-align: center; max-width: 96%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; padding: 0 10px; }
+  .line .base { color: #ffffffe6; -webkit-text-stroke: 5px #000000b0; paint-order: stroke fill; }
+  .line .fill { position: absolute; left: 10px; top: 0; color: var(--accent); -webkit-text-stroke: 5px #000000b0; paint-order: stroke fill; overflow: hidden; white-space: nowrap; width: 0; }
+  .next { font-size: calc(var(--fs, 34px) * .58); color: #ffffffb0; font-weight: 700; -webkit-text-stroke: 3px #00000090; paint-order: stroke fill; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 92%; }
+  .tools { position: absolute; top: 6px; right: 8px; display: none; gap: 4px; -webkit-app-region: no-drag; }
+  body.unlocked:hover .tools { display: flex; }
+  .tools button { border: 0; background: #000a; color: #fff; border-radius: 8px; height: 28px; min-width: 28px; cursor: pointer; font-weight: 700; }
+  .tools button:hover { background: #000d; }
+  .fade { animation: f .35s ease-out; } @keyframes f { from { opacity: 0; transform: translateY(6px); } }
+</style></head>
+<body class="unlocked">
+  <div class="tools">
+    <button id="smaller" title="Smaller">A−</button><button id="bigger" title="Bigger">A+</button>
+    <button id="lock" title="Lock (clicks pass through; unlock from the tray)">🔒</button><button id="close" title="Close">✕</button>
+  </div>
+  <div class="line" id="line"><span class="base" id="base">♪</span><span class="fill" id="fill">♪</span></div>
+  <div class="next" id="next"></div>
+  <script src="overlay.js"></script>
+</body></html>

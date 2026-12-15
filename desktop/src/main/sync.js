@@ -1,0 +1,262 @@
+'use strict';
+// Wi-Fi sync hub. The phone connects to this over the local network: no cloud, no accounts.
+// Pair once with a 6-digit code; after that a per-device token authorises every request.
+const http = require('node:http');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
+const { pipeline } = require('node:stream/promises');
+const P = require('./parse');
+const S = require('./syncCore');
+
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const PROTOCOL = 1;
+
+class SyncServer extends EventEmitter {
+  constructor({ store, artDir, tmpDir, version = '1.0.0' }) {
+    super();
+    Object.assign(this, { store, artDir, tmpDir, version });
+    this.server = null; this.port = null; this.pairing = null; this.bonjour = null; this.active = new Map();
+    fs.mkdirSync(tmpDir, { recursive: true });
+  }
+
+  get name() { return `Pulse on ${os.hostname().replace(/\.local$/, '')}`; }
+  addresses() {
+    return Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
+  }
+  status() {
+    return {
+      running: !!this.server, port: this.port, name: this.name, addresses: this.addresses(),
+      pairing: this.pairing && this.pairing.expires > Date.now() ? { code: this.pairing.code, expires: this.pairing.expires } : null,
+      devices: (this.store.settings.syncDevices || []).map(({ tokenHash, ...d }) => d),
+      active: [...this.active.values()],
+    };
+  }
+  changed() { this.emit('status', this.status()); }
+
+  async start(port = 47800) {
+    if (this.server) return this.status();
+    for (let p = port; p < port + 10; p++) {
+      try { await this._listen(p); this.port = p; break; } catch (e) { if (e.code !== 'EADDRINUSE') throw e; }
+    }
+    if (!this.server) throw new Error('No free port for sync');
+    try {
+      const { Bonjour } = require('bonjour-service');
+      this.bonjour = new Bonjour();
+      this.bonjour.publish({ name: this.name, type: 'pulse', port: this.port, txt: { v: String(PROTOCOL) } });
+    } catch { this.bonjour = null; }   // discovery is a convenience; manual address still works
+    this.changed();
+    return this.status();
+  }
+  _listen(port) {
+    return new Promise((resolve, reject) => {
+      const srv = http.createServer((req, res) => this.handle(req, res).catch((e) => this.fail(res, 500, e.message)));
+      srv.once('error', reject);
+      srv.listen(port, '0.0.0.0', () => { this.server = srv; resolve(); });
+    });
+  }
+  async stop() {
+    try { this.bonjour?.unpublishAll(); this.bonjour?.destroy(); } catch {}
+    this.bonjour = null;
+    await new Promise((r) => (this.server ? this.server.close(() => r()) : r()));
+    this.server = null; this.port = null; this.changed();
+  }
+
+  startPairing() {
+    this.pairing = { code: String(crypto.randomInt(0, 1e6)).padStart(6, '0'), expires: Date.now() + 5 * 60 * 1000, tries: 0 };
+    this.changed();
+    return this.pairing;
+  }
+  forget(deviceId) {
+    this.store.setSettings({ syncDevices: (this.store.settings.syncDevices || []).filter((d) => d.id !== deviceId) });
+    this.changed();
+  }
+
+  // ── HTTP ─────────────────────────────────────────────────
+  send(res, code, body) {
+    const data = Buffer.from(JSON.stringify(body));
+    res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': data.length });
+    res.end(data);
+  }
+  fail(res, code, msg) { if (!res.headersSent) this.send(res, code, { error: msg }); else res.destroy(); }
+  async json(req, limit = 64 * 1024 * 1024) {
+    const chunks = []; let n = 0;
+    for await (const c of req) { n += c.length; if (n > limit) throw new Error('Body too large'); chunks.push(c); }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  }
+  device(req) {
+    const m = /^Bearer (\S+)$/.exec(req.headers.authorization || '');
+    if (!m) return null;
+    const h = sha256(m[1]);
+    return (this.store.settings.syncDevices || []).find((d) => d.tokenHash === h) || null;
+  }
+
+  async handle(req, res) {
+    const u = new URL(req.url, 'http://x');
+    const parts = u.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+    if (parts[0] !== 'api') return this.fail(res, 404, 'Not found');
+    const route = `${req.method} ${parts[1] || ''}`;
+
+    if (route === 'GET hello') return this.send(res, 200, { app: 'pulse', protocol: PROTOCOL, name: this.name, version: this.version });
+    if (route === 'POST pair') return this.pair(req, res);
+
+    const dev = this.device(req);
+    if (!dev) return this.fail(res, 401, 'Not paired');
+    const label = dev.name || 'phone';
+    this.active.set(dev.id, { device: label, since: Date.now() });
+    clearTimeout(this._activeT); this._activeT = setTimeout(() => { this.active.clear(); this.changed(); }, 8000);
+    this.changed();
+
+    switch (route) {
+      case 'GET manifest': return this.send(res, 200, this.manifest());
+      case 'GET file': return this.sendFile(res, parts[2], 'path');
+      case 'GET art': return this.sendFile(res, parts[2], 'art');
+      case 'PUT file': return this.receiveFile(req, res, parts[2]);
+      case 'PUT art': return this.receiveArt(req, res, parts[2]);
+      case 'POST merge': return this.merge(req, res, dev);
+      default: return this.fail(res, 404, 'Unknown route');
+    }
+  }
+
+  async pair(req, res) {
+    const { code, device } = await this.json(req, 4096);
+    const p = this.pairing;
+    if (!p || p.expires < Date.now()) return this.fail(res, 403, 'Pairing is not open. Click "Pair a phone" on your computer.');
+    if (++p.tries > 8) { this.pairing = null; this.changed(); return this.fail(res, 429, 'Too many attempts. Start pairing again.'); }
+    if (String(code) !== p.code) return this.fail(res, 403, 'Wrong code');
+    const token = crypto.randomBytes(32).toString('hex');
+    const dev = { id: crypto.randomUUID(), name: String(device || 'Phone').slice(0, 60), tokenHash: sha256(token), pairedAt: Date.now(), lastSync: null };
+    this.store.setSettings({ syncDevices: [...(this.store.settings.syncDevices || []), dev] });
+    this.pairing = null;
+    this.changed();
+    this.emit('paired', dev.name);
+    return this.send(res, 200, { token, name: this.name });
+  }
+
+  // ── Library as seen by the other device ─────────────────
+  keyOf(t) {
+    if (t.syncKey) return t.syncKey;
+    let key = null;
+    if (t.origin === 'download' && S.isSourceKey(t.id)) key = t.id;
+    else if (t.path && fs.existsSync(t.path)) { try { key = S.contentKey(t.path); } catch {} }
+    if (key) this.store.patch(t.id, { syncKey: key });   // cached: hashing happens once per file
+    return key;
+  }
+  byKey() {
+    const m = new Map();
+    for (const t of Object.values(this.store.tracks)) { if (!t.path || !fs.existsSync(t.path)) continue; const k = this.keyOf(t); if (k && !m.has(k)) m.set(k, t); }
+    return m;
+  }
+  wireTrack(key, t) {
+    let size = 0; try { size = fs.statSync(t.path).size; } catch {}
+    return {
+      key, title: t.title, artist: t.artist, album: t.album || null, durationMs: t.durationMs || 0, ext: P.ext(t.path), size, hasArt: !!t.art,
+      liked: !!t.liked, likedAt: t.likedAt || 0, plays: t.plays || 0,
+      lyricsSynced: t.lyricsSynced || null, lyricsPlain: t.lyricsPlain || null, lyricsOffsetMs: t.lyricsOffsetMs || 0, lyricsAt: t.lyricsAt || 0,
+    };
+  }
+  wirePlaylists(map) {
+    const idToKey = new Map([...map.entries()].map(([k, t]) => [t.id, k]));
+    const live = this.store.data.playlists.map((p) => ({ id: p.id, name: p.name, keys: p.trackIds.map((id) => idToKey.get(id)).filter(Boolean), createdAt: p.createdAt || 0, updatedAt: p.updatedAt || p.createdAt || 0, deletedAt: null }));
+    const dead = Object.entries(this.store.data.playlistTombstones || {}).map(([id, at]) => ({ id, name: '', keys: [], createdAt: 0, updatedAt: 0, deletedAt: at }));
+    return [...live, ...dead];
+  }
+  manifest() {
+    const map = this.byKey();
+    return { name: this.name, protocol: PROTOCOL, tracks: [...map.entries()].map(([k, t]) => this.wireTrack(k, t)), playlists: this.wirePlaylists(map) };
+  }
+
+  async sendFile(res, key, field) {
+    const t = this.byKey().get(key);
+    const file = t?.[field];
+    if (!file || !fs.existsSync(file)) return this.fail(res, 404, 'No such file');
+    const size = (await fsp.stat(file)).size;
+    res.writeHead(200, { 'Content-Type': P.mime(P.ext(file)), 'Content-Length': size, 'X-Pulse-Ext': P.ext(file) });
+    await pipeline(fs.createReadStream(file), res);
+  }
+
+  async receiveFile(req, res, key) {
+    if (!key || !/^[\w-]{3,120}$/.test(key)) return this.fail(res, 400, 'Bad key');
+    let meta = {};
+    try { meta = JSON.parse(Buffer.from(req.headers['x-pulse-meta'] || '', 'base64').toString('utf8') || '{}'); } catch {}
+    const have = this.byKey().get(key);
+    if (have) { req.resume(); return this.send(res, 200, { ok: true, already: true }); }
+    const ext = /^[a-z0-9]{1,5}$/i.test(meta.ext || '') ? meta.ext.toLowerCase() : 'm4a';
+    if (!P.isAudio(`x.${ext}`)) { req.resume(); return this.fail(res, 400, 'Not an audio file'); }
+    const tmp = path.join(this.tmpDir, `${key}.${ext}.part`);
+    await pipeline(req, fs.createWriteStream(tmp));
+    const title = String(meta.title || 'Unknown').slice(0, 300); const artist = String(meta.artist || 'Unknown artist').slice(0, 300);
+    const dir = this.store.settings.musicDir; await fsp.mkdir(dir, { recursive: true });
+    const dest = unique(path.join(dir, P.fileName(artist, title, ext)));
+    const id = S.idForKey(key);
+    this.store.upsert({   // registered before the move so the folder watcher doesn't import it twice
+      id, syncKey: key, path: dest, origin: 'sync', title, artist, album: meta.album || null,
+      durationMs: +meta.durationMs || 0, addedAt: Date.now(), lyricsState: 0,
+    });
+    try { await fsp.rename(tmp, dest); } catch { await fsp.copyFile(tmp, dest); await fsp.rm(tmp, { force: true }); }
+    this.emit('received', id);
+    return this.send(res, 200, { ok: true });
+  }
+
+  async receiveArt(req, res, key) {
+    const t = this.byKey().get(key);
+    if (!t) { req.resume(); return this.fail(res, 404, 'Unknown song'); }
+    const ext = /png/.test(req.headers['content-type'] || '') ? 'png' : /webp/.test(req.headers['content-type'] || '') ? 'webp' : 'jpg';
+    const file = path.join(this.artDir, `${t.id}.${ext}`);
+    await pipeline(req, fs.createWriteStream(file));
+    this.store.patch(t.id, { art: file });
+    return this.send(res, 200, { ok: true });
+  }
+
+  /** The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */
+  async merge(req, res, dev) {
+    const body = await this.json(req);
+    const map = this.byKey();
+    const out = [];
+    for (const r of body.tracks || []) {
+      const t = map.get(r.key);
+      if (!t) continue;
+      const m = S.mergeMeta(this.wireTrack(r.key, t), r);
+      const patch = { liked: m.liked, likedAt: m.likedAt, plays: m.plays, lyricsSynced: m.lyricsSynced, lyricsPlain: m.lyricsPlain, lyricsOffsetMs: m.lyricsOffsetMs, lyricsAt: m.lyricsAt };
+      if (m.lyricsSynced || m.lyricsPlain) patch.lyricsState = 1;
+      this.store.patch(t.id, patch);
+      out.push({ key: r.key, ...m });
+    }
+    const merged = S.mergePlaylists(this.wirePlaylists(map), body.playlists || []);
+    this.applyPlaylists(merged, map);
+    const devices = (this.store.settings.syncDevices || []).map((d) => (d.id === dev.id ? { ...d, lastSync: Date.now() } : d));
+    this.store.setSettings({ syncDevices: devices });
+    this.emit('synced', { device: dev.name, tracks: out.length, playlists: merged.filter((p) => !p.deletedAt).length });
+    this.changed();
+    return this.send(res, 200, { tracks: out, playlists: merged });
+  }
+
+  applyPlaylists(merged, map) {
+    const data = this.store.data;
+    data.playlistTombstones ||= {};
+    for (const p of merged) {
+      if (p.deletedAt) {
+        data.playlists = data.playlists.filter((x) => x.id !== p.id);
+        data.playlistTombstones[p.id] = Math.max(p.deletedAt, data.playlistTombstones[p.id] || 0);
+        continue;
+      }
+      const ids = p.keys.map((k) => map.get(k)?.id).filter(Boolean);
+      const cur = data.playlists.find((x) => x.id === p.id);
+      if (cur) Object.assign(cur, { name: p.name, trackIds: ids, updatedAt: p.updatedAt });
+      else data.playlists.push({ id: p.id, name: p.name, trackIds: ids, createdAt: p.createdAt || Date.now(), updatedAt: p.updatedAt });
+      delete data.playlistTombstones[p.id];
+    }
+    this.store.save();
+  }
+}
+
+function unique(file) {
+  if (!fs.existsSync(file)) return file;
+  const ext = path.extname(file); const base = file.slice(0, -ext.length);
+  for (let i = 2; ; i++) { const f = `${base} (${i})${ext}`; if (!fs.existsSync(f)) return f; }
+}
+
+module.exports = { SyncServer, PROTOCOL };
