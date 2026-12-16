@@ -46,7 +46,8 @@ class SyncServer extends EventEmitter {
     if (!this.server) throw new Error('No free port for sync');
     try {
       const { Bonjour } = require('bonjour-service');
-      this.bonjour = new Bonjour();
+      // Without the error callback, a network with no multicast route (EHOSTUNREACH) throws and kills the process.
+      this.bonjour = new Bonjour({}, (err) => { this.mdnsError = err?.message || String(err); });
       this.bonjour.publish({ name: this.name, type: 'pulse', port: this.port, txt: { v: String(PROTOCOL) } });
     } catch { this.bonjour = null; }   // discovery is a convenience; manual address still works
     this.changed();

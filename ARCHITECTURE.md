@@ -211,7 +211,7 @@ sequenceDiagram
   I->>H: normal sync (manifest → GET /api/file/:key …)
 ```
 
-- **Hub side:** [`remoteDownload`](desktop/src/main/sync.js#L242), [`remoteJobs`](desktop/src/main/sync.js#L248) and [`remoteSearch`](desktop/src/main/sync.js#L256) call a small `remote` interface that `main.js` wires to the real downloader. `GET /api/hello` advertises `features: ["download","search"]`, so older hubs are detected and the phone asks you to update Pulse on the computer. Jobs started from a phone show "from <device>" in the desktop's Downloads view.
+- **Hub side:** [`remoteDownload`](desktop/src/main/sync.js#L243), [`remoteJobs`](desktop/src/main/sync.js#L249) and [`remoteSearch`](desktop/src/main/sync.js#L257) call a small `remote` interface that `main.js` wires to the real downloader. `GET /api/hello` advertises `features: ["download","search"]`, so older hubs are detected and the phone asks you to update Pulse on the computer. Jobs started from a phone show "from <device>" in the desktop's Downloads view.
 - **State:** [`AppModel`](ios/Pulse/PulseApp.swift#L5) owns everything; the classes are `@Observable` so SwiftUI redraws only what read a changed property. The playback position is a separate [`PlaybackClock`](ios/Pulse/Core/Player.swift#L8), so the 10-per-second updates redraw just the progress bars and lyrics.
 - **Library:** [`Library`](ios/Pulse/Core/Library.swift#L7) keeps songs and playlists in one JSON file (debounced atomic writes), audio in `Documents/Pulse` (visible in the Files app thanks to `UIFileSharingEnabled`), and art in Application Support. Files you drop into that folder are picked up by [`scanFolder`](ios/Pulse/Core/Importer.swift#L51) when the app comes to the foreground; tags and artwork come from AVFoundation ([`add`](ios/Pulse/Core/Importer.swift#L66)), and a same-named `.lrc` becomes lyrics.
 - **Playback:** [`Player`](ios/Pulse/Core/Player.swift#L12) wraps `AVPlayer` with the background-audio mode, a queue with shuffle and repeat, headphone-unplug pause, interruption handling (calls, Siri), and lock-screen / Control Center controls via `MPRemoteCommandCenter` and [`updateNowPlaying`](ios/Pulse/Core/Player.swift#L148).
@@ -255,7 +255,7 @@ sequenceDiagram
 | Playlists | The newer of `updatedAt` or `deletedAt` wins. Deletions are tombstones, so they travel; a later rename revives a deleted playlist |
 | Songs | Union. **Deletions never sync** |
 
-**Pairing and security:** a 6-digit code (`crypto.randomInt`), valid for 5 minutes with 8 attempts. Pairing returns a 256-bit token; the hub stores only its SHA-256 ([`pair`](desktop/src/main/sync.js#L128), [`device`](desktop/src/main/sync.js#L91)). Traffic is plain HTTP on the LAN; Android enables cleartext in `network_security_config.xml`. That's fine for a home network; TLS with a pinned self-signed certificate is the upgrade path.
+**Pairing and security:** a 6-digit code (`crypto.randomInt`), valid for 5 minutes with 8 attempts. Pairing returns a 256-bit token; the hub stores only its SHA-256 ([`pair`](desktop/src/main/sync.js#L129), [`device`](desktop/src/main/sync.js#L92)). Traffic is plain HTTP on the LAN; Android enables cleartext in `network_security_config.xml`. That's fine for a home network; TLS with a pinned self-signed certificate is the upgrade path.
 
 **Discovery:** the desktop publishes with `bonjour-service`, and the phone browses with `NsdManager`, resolving one service at a time because older Android allows only one resolve in flight ([`next`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L42)). If a paired computer's IP changes, [`findOnce`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L61) finds it again by name before the sync starts.
 
@@ -461,30 +461,30 @@ Every function and class, by file. Click a name to jump to its line.
 | [`status`](desktop/src/main/sync.js#L31) |  | Running state, port, addresses, active pairing code, paired devices, devices syncing right now. |
 | [`changed`](desktop/src/main/sync.js#L39) |  | Emits status to the UI. |
 | [`start`](desktop/src/main/sync.js#L41) |  | Listens on the first free port from 47800 and publishes `_pulse._tcp` over mDNS. |
-| [`_listen`](desktop/src/main/sync.js#L55) |  | Binds the HTTP server on 0.0.0.0. |
-| [`stop`](desktop/src/main/sync.js#L62) |  | Unpublishes mDNS and closes the server. |
-| [`startPairing`](desktop/src/main/sync.js#L69) |  | New random 6-digit code, valid 5 minutes, 8 attempts. |
-| [`forget`](desktop/src/main/sync.js#L74) |  | Removes a paired device (its token stops working). |
-| [`send`](desktop/src/main/sync.js#L80) |  | ── HTTP ───────────────────────────────────────────────── |
-| [`fail`](desktop/src/main/sync.js#L85) |  | JSON error response (or drops the socket mid-stream). |
-| [`json`](desktop/src/main/sync.js#L86) |  | Reads a JSON request body with a size limit. |
-| [`device`](desktop/src/main/sync.js#L91) |  | Authenticates `Authorization: Bearer <token>` against stored token hashes. |
-| [`handle`](desktop/src/main/sync.js#L98) |  | Router: hello and pair are public; manifest, file, art and merge need a paired device. |
-| [`pair`](desktop/src/main/sync.js#L128) |  | Checks the code and issues a 256-bit token (only its hash is kept). |
-| [`keyOf`](desktop/src/main/sync.js#L144) |  | ── Library as seen by the other device ───────────────── |
-| [`byKey`](desktop/src/main/sync.js#L152) |  | Map of sync key → track for every song whose file exists. |
-| [`wireTrack`](desktop/src/main/sync.js#L157) |  | A track in the shared wire format (meta + likes + lyrics + stamps). |
-| [`wirePlaylists`](desktop/src/main/sync.js#L165) |  | Playlists (track ids → sync keys) plus tombstones. |
-| [`manifest`](desktop/src/main/sync.js#L171) |  | Everything the phone needs to diff libraries. |
-| [`sendFile`](desktop/src/main/sync.js#L176) |  | Streams a song or its art to the phone. |
-| [`receiveFile`](desktop/src/main/sync.js#L185) |  | Streams an upload to a temp file, registers the track, then moves it into the music folder. |
-| [`receiveArt`](desktop/src/main/sync.js#L208) |  | Saves uploaded cover art for a known song. |
-| [`merge`](desktop/src/main/sync.js#L219) |  | The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */ |
-| [`remoteDownload`](desktop/src/main/sync.js#L242) |  | ── Remote downloads: the iPhone can't run yt-dlp, so it asks this computer to ── |
-| [`remoteJobs`](desktop/src/main/sync.js#L248) |  | GET /api/jobs: the computer's download queue (newest 50) in a compact form for phones. |
-| [`remoteSearch`](desktop/src/main/sync.js#L256) |  | POST /api/search: runs a YouTube/SoundCloud search with this computer's yt-dlp and returns the hits. |
-| [`applyPlaylists`](desktop/src/main/sync.js#L266) |  | Writes merged playlists back (creates, renames, reorders, deletes). |
-| [`unique`](desktop/src/main/sync.js#L285) |  | Non-clobbering file name. |
+| [`_listen`](desktop/src/main/sync.js#L56) |  | Binds the HTTP server on 0.0.0.0. |
+| [`stop`](desktop/src/main/sync.js#L63) |  | Unpublishes mDNS and closes the server. |
+| [`startPairing`](desktop/src/main/sync.js#L70) |  | New random 6-digit code, valid 5 minutes, 8 attempts. |
+| [`forget`](desktop/src/main/sync.js#L75) |  | Removes a paired device (its token stops working). |
+| [`send`](desktop/src/main/sync.js#L81) |  | ── HTTP ───────────────────────────────────────────────── |
+| [`fail`](desktop/src/main/sync.js#L86) |  | JSON error response (or drops the socket mid-stream). |
+| [`json`](desktop/src/main/sync.js#L87) |  | Reads a JSON request body with a size limit. |
+| [`device`](desktop/src/main/sync.js#L92) |  | Authenticates `Authorization: Bearer <token>` against stored token hashes. |
+| [`handle`](desktop/src/main/sync.js#L99) |  | Router: hello and pair are public; manifest, file, art and merge need a paired device. |
+| [`pair`](desktop/src/main/sync.js#L129) |  | Checks the code and issues a 256-bit token (only its hash is kept). |
+| [`keyOf`](desktop/src/main/sync.js#L145) |  | ── Library as seen by the other device ───────────────── |
+| [`byKey`](desktop/src/main/sync.js#L153) |  | Map of sync key → track for every song whose file exists. |
+| [`wireTrack`](desktop/src/main/sync.js#L158) |  | A track in the shared wire format (meta + likes + lyrics + stamps). |
+| [`wirePlaylists`](desktop/src/main/sync.js#L166) |  | Playlists (track ids → sync keys) plus tombstones. |
+| [`manifest`](desktop/src/main/sync.js#L172) |  | Everything the phone needs to diff libraries. |
+| [`sendFile`](desktop/src/main/sync.js#L177) |  | Streams a song or its art to the phone. |
+| [`receiveFile`](desktop/src/main/sync.js#L186) |  | Streams an upload to a temp file, registers the track, then moves it into the music folder. |
+| [`receiveArt`](desktop/src/main/sync.js#L209) |  | Saves uploaded cover art for a known song. |
+| [`merge`](desktop/src/main/sync.js#L220) |  | The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */ |
+| [`remoteDownload`](desktop/src/main/sync.js#L243) |  | ── Remote downloads: the iPhone can't run yt-dlp, so it asks this computer to ── |
+| [`remoteJobs`](desktop/src/main/sync.js#L249) |  | GET /api/jobs: the computer's download queue (newest 50) in a compact form for phones. |
+| [`remoteSearch`](desktop/src/main/sync.js#L257) |  | POST /api/search: runs a YouTube/SoundCloud search with this computer's yt-dlp and returns the hits. |
+| [`applyPlaylists`](desktop/src/main/sync.js#L267) |  | Writes merged playlists back (creates, renames, reorders, deletes). |
+| [`unique`](desktop/src/main/sync.js#L286) |  | Non-clobbering file name. |
 
 #### [`main/syncCore.js`](desktop/src/main/syncCore.js)
 
