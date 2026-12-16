@@ -1,0 +1,257 @@
+# Pulse architecture
+
+How Pulse works, from the download pipeline to Wi-Fi sync. Every name in `code` links to its line in the source.
+The [function index](#function-index) at the end lists **every** function and class with a one-line description.
+
+> Generated from the source by `scripts/gen-architecture.py` (line numbers are exact for this commit).
+
+**Contents:** [Big picture](#big-picture) · [Shared rules](#shared-rules-two-languages-one-behaviour) · [Downloads](#downloads) · [Lyrics](#lyrics) · [Library & storage](#library--storage) · [Playback](#playback) · [Desktop app](#desktop-app) · [Android app](#android-app) · [Wi-Fi sync](#wi-fi-sync) · [Testing & CI](#testing--ci) · [Limits & ideas](#known-limits--ideas) · [Function index](#function-index)
+
+---
+
+## Big picture
+
+```mermaid
+flowchart LR
+  subgraph Phone["Android (Kotlin · Compose)"]
+    UI1[Compose UI] --> VM[LibraryViewModel]
+    VM --> Room[(Room DB)]
+    VM --> WM[WorkManager jobs<br/>download · lyrics · sync]
+    WM --> YT1[yt-dlp + QuickJS<br/>youtubedl-android]
+    VM --> PC[PlayerConnection] --> PS[PlaybackService<br/>Media3 ExoPlayer]
+  end
+  subgraph Desktop["Desktop (Electron)"]
+    R[Renderer · Preact UI<br/>Player + Web Audio] <-->|IPC| M[Main process]
+    M --> Store[(library.json)]
+    M --> YT2[yt-dlp binary<br/>JS runtime = Electron's Node]
+    M --> Hub[Sync hub · HTTP + mDNS]
+  end
+  WM -- "Wi-Fi: pair · manifest · files · merge" --> Hub
+  YT1 & YT2 --> Web[(YouTube · SoundCloud)]
+  WM & M --> LRC[(LRCLIB lyrics)]
+```
+
+| | Android | Desktop |
+|---|---|---|
+| UI | Jetpack Compose, one activity, ViewModels | Preact + htm (no build step), one global state object |
+| Long work | WorkManager foreground jobs (survive screen-off) | Main-process services with events |
+| Storage | Room/SQLite (`tracks`, `playlists`) + MediaStore for files | One JSON file, atomic writes |
+| Files | `Music/Pulse` via MediaStore | `~/Music/Pulse` (configurable), watched |
+| Downloads | yt-dlp via youtubedl-android (Python + QuickJS + ffmpeg bundled) | Standalone yt-dlp binary, no ffmpeg |
+| Playback | Media3 ExoPlayer in a MediaSessionService | `<audio>` → Web Audio graph (EQ, analyser) |
+| Sync | Client (discovery, worker) | Hub (server, pairing, merge) |
+
+## Shared rules (two languages, one behaviour)
+
+The apps share no code, but a few rules must behave **identically**. Each is implemented twice and pinned by tests with the same fixtures:
+
+| Rule | Desktop | Android | Pinned by |
+|---|---|---|---|
+| Title cleanup ("Artist - Song (Official Video)") | ⟦D/main/parse.js:cleanMeta⟧ | ⟦A/download/MetaCleaner.kt:clean⟧ | `test/parse.test.js`, `LogicTest.kt` |
+| LRC parsing | ⟦D/renderer/lrc.js:parseLrc⟧ | ⟦A/lyrics/LrcParser.kt:parse⟧ | same cases both sides |
+| yt-dlp output lines | ⟦D/main/parse.js:parseDownload⟧ | ⟦A/download/OutputParser.kt:parseDownload⟧ | real captured lines |
+| Spotify page parsing | ⟦D/main/parse.js:parseSpotify⟧ | ⟦A/download/OutputParser.kt:parseSpotify⟧ | same saved page `spotify_track.html` |
+| Sync content key | ⟦D/main/syncCore.js:contentKey⟧ | ⟦A/sync/SyncRules.kt:contentKey⟧ | `small.bin`/`large.bin` → `C_27814271…`, `C_9f2ea2f6…` |
+
+**Title cleanup:** brackets containing *official, video, audio, lyrics, visualiser, hd, hq, 4k, mv* or *free download* (whole words only, so "Audiomachine" survives) are dropped. The string is then split on the **first dash outside brackets** (⟦D/main/parse.js:dashOutsideBrackets⟧), so `Beat [Happy - Travel]` isn't misread as an artist. With no dash, the uploader becomes the artist, minus `- Topic` or `VEVO`.
+
+## Downloads
+
+### The pipeline
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant Q as Queue / Worker
+  participant S as Spotify page
+  participant Y as yt-dlp
+  participant F as Music/Pulse
+  U->>Q: link (paste · share · search hit · drop)
+  alt Spotify track
+    Q->>S: GET (crawler UA)
+    S-->>Q: og:title · musician · duration
+    Q->>Y: ytsearch6:"artist - title" + --match-filter duration±15s --max-downloads 1
+  else anything else
+    Q->>Y: the URL
+  end
+  loop every finished song
+    Y-->>Q: @@PULSE@@path@@|@@id@@|@@…  (after_move)
+    Q->>F: move as "Artist - Title.ext", register track, add to playlist
+  end
+  opt failed like a YouTube block (403, bot check, challenge…)
+    Q->>Y: update to nightly, retry with -4 (archive skips finished songs)
+  end
+  Q->>Q: lyrics for new songs
+```
+
+Code: desktop ⟦D/main/downloader.js:run⟧ / ⟦D/main/downloader.js:attempt⟧ / ⟦D/main/downloader.js:save⟧; Android ⟦A/download/DownloadWorker.kt:doWork⟧ / ⟦A/download/DownloadWorker.kt:run⟧ / ⟦A/download/DownloadWorker.kt:save⟧.
+
+### Talking to yt-dlp
+
+yt-dlp is a command-line program; Pulse runs it as a subprocess and **never scrapes its human-readable output**. Instead:
+
+| Option | Why |
+|---|---|
+| `--print after_move:@@PULSE@@%(filepath)s@@\|@@%(id)s@@\|@@…` | One machine-readable line per finished file, with a marker that can't occur in titles. Fields: `DOWNLOAD_FIELDS` in ⟦D/main/parse.js:template⟧. |
+| `--print before_dl:@@NOW@@%(title)s` | The title of the song being downloaded, for "Song 3 of 25 · *title*". |
+| `--no-quiet --newline` | `--print` implies quiet; this brings back `[download] 45.3%` and `Downloading item 3 of 25` lines (⟦D/main/parse.js:parseItem⟧, ⟦D/main/parse.js:parsePercent⟧). |
+| `-f bestaudio[ext=m4a][protocol^=http]/bestaudio[protocol^=http]/bestaudio/best` (desktop) | Audio only, preferring plain HTTP streams so no ffmpeg is needed to stitch fragments. Android uses `bestaudio/best` + `-x` (ffmpeg is bundled there). |
+| `--download-archive <job file>` | Per-job list of finished ids: a retry skips songs that already finished. |
+| `--no-playlist` | `watch?v=…&list=…` downloads just that song; real playlist links still download every item. |
+| `-i` | One unavailable item doesn't stop a playlist. |
+| `--js-runtimes node:<electron> ` + `ELECTRON_RUN_AS_NODE=1` (desktop) | YouTube's signature/"n" challenge needs JavaScript. Electron *is* a Node 24 binary, so yt-dlp borrows it. Android: youtubedl-android passes its bundled QuickJS. See ⟦D/main/engine.js:spawn⟧. |
+| `-4 --rm-cache-dir` (retry only) | IPv6 ranges and stale player-JS caches are common causes of 403s. |
+
+**Keeping it working:** YouTube changes its URL signing every few weeks, and an outdated yt-dlp gets `HTTP 403`. The engine updates on launch, at most every 12 h (⟦D/main/engine.js:update⟧, ⟦A/download/Engine.kt:update⟧). If a download still fails in a way ⟦D/main/parse.js:isYoutubeBlock⟧ recognises, it switches to the **nightly** build and retries once. Errors reach the user through ⟦D/main/parse.js:friendlyError⟧.
+
+**Playlists:** each result line is saved the moment it arrives. Android uses a coroutine `Channel` feeding a consumer while yt-dlp runs. A long playlist therefore fills the library live, and a killed job keeps what finished. The desktop turns `%(playlist_title)s` / `%(playlist_index)s` into a Pulse playlist in the original order (⟦D/main/downloader.js:addToJobPlaylist⟧).
+
+**Search:** `ytsearch25:` / `scsearch25:` with `--flat-playlist` (metadata only, no media requests) and `--match-filter "duration>?40 & duration<?1200"`, which drops 30-second SoundCloud previews and hour-long mixes. See ⟦D/main/downloader.js:search⟧, ⟦A/download/OnlineSearch.kt:search⟧.
+
+## Lyrics
+
+- **Source:** [LRCLIB](https://lrclib.net). ⟦D/main/lyrics.js:find⟧ tries an exact match on title, artist and length (`/api/get`), then a search filtered to ±8 s, preferring synced results.
+- **Reliability:** HTTP calls retry network errors, 429 and 5xx with backoff (⟦D/main/lyrics.js:get⟧, ⟦A/download/Http.kt:get⟧). A network failure returns `failed` and **never** marks a song "no lyrics", so it's retried later.
+- **Batches:** 3 requests in flight, then a slower second pass over failures (⟦D/main/lyrics.js:fetchMany⟧, ⟦A/lyrics/LyricsRepository.kt:fetchMissing⟧). On Android the batch is a foreground WorkManager job (⟦A/lyrics/LyricsWorker.kt:doWork⟧) that waits for a connection and survives the screen turning off. Before that change, Android cut background network access and batches silently half-finished.
+- **Display:** LRC is parsed to sorted `{t, text}` lines. The active line is a binary search (⟦D/renderer/lrc.js:activeIndex⟧) at about 60 fps, with a 150–200 ms lead so the highlight lands as the word is sung, plus the per-song offset the user can nudge. Android auto-scroll pauses for 3 s after a manual scroll (⟦A/ui/NowPlaying.kt:SyncedLyrics⟧).
+- **Offline files:** lyrics are stored in the library and, for songs in the Pulse folder, as a `.lrc` next to the audio (⟦D/main/lyrics.js:writeLrc⟧). Importers read sidecar `.lrc` files too.
+
+## Library & storage
+
+**Desktop:** ⟦D/main/store.js:Store⟧ keeps tracks, playlists, playlist tombstones and settings in `library.json`. Writes are debounced (400 ms) and atomic: written to a temp file, then renamed. A corrupt file is kept aside rather than crashing. Tracks reference files by absolute path. The renderer receives everything **except lyrics text** (⟦D/main/store.js:publicState⟧), which it fetches per song.
+
+**Android:** Room (⟦A/data/TrackDao.kt:AppDatabase⟧, schema v3). Files live in public `Music/Pulse` via **MediaStore** (⟦A/library/MusicStore.kt:publish⟧). Downloads go to private storage first, then are copied in with `IS_PENDING`. Imported files are **linked, not copied**. MediaStore URIs are preferred over per-file SAF grants (⟦A/library/Importer.kt:preferMediaUri⟧) because Android caps persisted grants per app. Migrations rebuild tables with Room's exact `CREATE` SQL so schema validation passes; they're verified against real SQLite (see [Testing](#testing--ci)).
+
+**Origins:** `download` / `sync` files belong to Pulse, so deleting the song deletes the file. `import` / `folder` files belong to you, so deleting only unlinks them. On desktop the file goes to the OS trash.
+
+**Folder watching (desktop):** `fs.watch` on the music folder, debounced 1.5 s, triggers a quiet rescan (⟦D/main/importer.js:watch⟧). Pulse registers its own downloads **before** moving them into the folder, so the watcher recognises them instead of importing duplicates.
+
+## Playback
+
+**Desktop audio graph** (⟦D/renderer/player.js:graph⟧):
+
+```mermaid
+flowchart LR
+  A["&lt;audio crossOrigin&gt;<br/>pulse://media/id"] --> S[MediaElementSource] --> P[Preamp gain] --> E["10 biquads<br/>32 Hz lowshelf … 16 kHz highshelf"] --> AN[Analyser<br/>fft 2048] --> D[Speakers]
+  AN -.-> V[Visualizer canvas]
+```
+
+The custom `pulse://` protocol (⟦D/main/main.js:serveFile⟧) is the subtle part:
+- **Range requests** (206 Partial Content), or seeking breaks.
+- **CORS headers** plus `crossOrigin="anonymous"`. Otherwise Chromium treats the audio as cross-origin and `MediaElementSource` outputs **pure silence**.
+- It serves files **by track id only**, never by raw path, so a page can't read arbitrary files.
+
+**OS integration:** the Media Session API gives media keys, the Windows media flyout, macOS Now Playing and Linux MPRIS for free. Artwork has to be a `blob:` URL there (⟦D/renderer/player.js:updateMetadata⟧). A play counts after 30 s or half the song. The sleep timer fades the preamp over about 4 s.
+
+**Android:** ⟦A/playback/PlaybackService.kt:onCreate⟧ runs ExoPlayer with audio focus, pause-on-unplug and a wake lock inside a `MediaSessionService`, which provides lock-screen, notification and Bluetooth controls. The UI talks to it through ⟦A/playback/PlayerConnection.kt:PlayerConnection⟧, which queues commands until the controller connects.
+
+## Desktop app
+
+**Process model.** The main process owns all state and I/O. The renderer is a sandboxed page that talks to it only through a whitelisted bridge (⟦D/main/preload.js:invoke⟧, `contextIsolation`, `sandbox: true`).
+
+```mermaid
+flowchart TB
+  subgraph Main["Main process (Node)"]
+    direction LR
+    Store --- Engine --- Downloader --- Lyrics --- Importer --- Sync["SyncServer"]
+  end
+  subgraph Windows
+    MW["Main window<br/>(the player)"] 
+    MP[Mini player]
+    OV[Desktop lyrics]
+    T[Tray]
+  end
+  MW <-->|"invoke: 40 channels"| Main
+  Main -->|"state · downloads · status · toast"| MW & MP & OV
+  MW -->|"player:state (100 ms)"| Main -->|relay| MP & OV & T
+  MP & OV & T -->|"player:command"| Main -->|relay| MW
+```
+
+- **The main window is the player.** The mini player, desktop-lyrics overlay and tray are remote controls: they send `player:command`, and the main window broadcasts `player:state` (title, progress, current and next lyric line, line start and end for the karaoke fill) every 100 ms. See ⟦D/renderer/core.js:broadcast⟧.
+- **UI state:** one mutable object `A` plus `bump()`, which coalesces re-renders to one per animation frame (⟦D/renderer/core.js:bump⟧). Playback position is separate (⟦D/renderer/core.js:usePosition⟧), so only progress bars and lyrics re-render at 60 fps.
+- **Song table:** virtualised. Only the visible rows plus 8 above and below are rendered, at a fixed 54 px row height (⟦D/renderer/ui.js:TrackTable⟧), so it stays smooth with tens of thousands of songs. Selection works like a file explorer, and dragging sends `application/x-pulse-tracks`.
+- **Windows:** frameless with custom controls, except macOS (traffic lights). The overlay is transparent and always on top at `screen-saver` level, visible on full-screen spaces. Locking it calls `setIgnoreMouseEvents(true, {forward: true})` (⟦D/main/main.js:applyOverlayLock⟧).
+- **Accent colour:** the cover is drawn at 24×24 and pixels are bucketed into 18 hues. The bucket that's both popular and saturated wins, pinned to 72 % lightness (⟦D/renderer/core.js:applyAccent⟧).
+- **Input:** global keys (⟦D/renderer/app.js:App⟧ and the listeners after it), Ctrl+V anywhere for links, drag and drop of files, folders or links, and a command palette (⟦D/renderer/ui.js:Palette⟧). Global hotkeys are registered in the main process.
+
+**Packaging:** electron-builder. `scripts/fetch-ytdlp.js` drops each platform's yt-dlp into `vendor/<os>`, which ships as `resources/bin`. On first run it's copied to the app's data folder so it can self-update without admin rights (⟦D/main/engine.js:_install⟧).
+
+## Android app
+
+- **Startup** (⟦A/PulseApp.kt:onCreate⟧): migrate v1 downloads, run a quiet rescan, then initialise yt-dlp and ffmpeg off the main thread. The first launch updates yt-dlp before any download (90 s cap), because the bundled one is old enough that YouTube rejects it.
+- **Background work:** downloads, lyrics batches and sync are WorkManager `CoroutineWorker`s running in the foreground with a `dataSync` notification. They keep going with the screen off and are retried or deduplicated by unique work names.
+- **UI:** `MainActivity` hosts a single Compose tree. Screens are swapped with `AnimatedContent` (library, search, playlist, sync), with the full-screen player sliding over them. The player is wrapped in a `Surface`, which both sets white content colour and blocks taps from reaching the library behind it.
+- **Shrinking:** release builds use R8. Workers and ViewModels are created by reflection; their library-provided keep rules preserve the constructors, and the yt-dlp wrapper's Jackson classes are kept explicitly (`proguard-rules.pro`).
+
+## Wi-Fi sync
+
+```mermaid
+sequenceDiagram
+  participant P as Phone (SyncEngine)
+  participant H as Desktop hub (SyncServer)
+  Note over H: mDNS: "Pulse on hostname" · _pulse._tcp
+  P->>H: GET /api/hello
+  P->>H: POST /api/pair {code, device}
+  H-->>P: {token}  (hub stores sha256(token))
+  P->>H: GET /api/manifest   (Bearer token)
+  H-->>P: tracks[key, meta, likes, lyrics, stamps] · playlists[keys, stamps, tombstones]
+  loop songs the phone lacks
+    P->>H: GET /api/file/:key  (+ /api/art/:key)
+  end
+  loop songs the computer lacks
+    P->>H: PUT /api/file/:key  (X-Pulse-Meta header, streamed body)
+  end
+  P->>H: POST /api/merge {its tracks + playlists}
+  H-->>P: merged result (newest edit wins per item)
+  Note over P,H: both apply the same merged state
+```
+
+**Identity:** a downloaded song's key is its source id (`Youtube_abc`), the same on both devices. Anything else gets a **content key**: `C_` + the first 24 hex characters of `SHA-1(whole file if ≤ 512 KiB, else first 256 KiB + last 256 KiB, then the size as text)`. It's cheap, stable across renames, and cached per track. A received song's local id is ⟦D/main/syncCore.js:idForKey⟧.
+
+**Merge rules** (⟦D/main/syncCore.js:mergeMeta⟧, ⟦D/main/syncCore.js:mergePlaylists⟧). The hub merges and both sides apply the result:
+
+| Data | Rule |
+|---|---|
+| Liked | The newer `likedAt` wins |
+| Lyrics + offset | The newer `lyricsAt` wins. An empty, unstamped side never beats real lyrics, and "not found online" doesn't stamp |
+| Plays | max(both) |
+| Playlists | The newer of `updatedAt` or `deletedAt` wins. Deletions are tombstones, so they travel; a later rename revives a deleted playlist |
+| Songs | Union. **Deletions never sync** |
+
+**Pairing and security:** a 6-digit code (`crypto.randomInt`), valid for 5 minutes with 8 attempts. Pairing returns a 256-bit token; the hub stores only its SHA-256 (⟦D/main/sync.js:pair⟧, ⟦D/main/sync.js:device⟧). Traffic is plain HTTP on the LAN; Android enables cleartext in `network_security_config.xml`. That's fine for a home network; TLS with a pinned self-signed certificate is the upgrade path.
+
+**Discovery:** the desktop publishes with `bonjour-service`, and the phone browses with `NsdManager`, resolving one service at a time because older Android allows only one resolve in flight (⟦A/sync/Discovery.kt:next⟧). If a paired computer's IP changes, ⟦A/sync/Discovery.kt:findOnce⟧ finds it again by name before the sync starts.
+
+**Engine** (⟦A/sync/SyncEngine.kt:run⟧) is plain Kotlin behind a `SyncLocal` interface. The Android implementation is ⟦A/sync/AndroidSyncLocal.kt:AndroidSyncLocal⟧, and tests use an in-memory fake, which is how it was tested against the real Node hub.
+
+## Testing & CI
+
+| Test | What it proves |
+|---|---|
+| `desktop/test/*.test.js` (`npm test`) | Parsers, title cleanup, LRC, errors, sync keys and merge rules, using real captured yt-dlp and Spotify data |
+| `android/app/src/test` (`./gradlew testDebugUnitTest`) | The same rules in Kotlin, with the **same fixtures and expected values** |
+| `SyncIntegrationTest` (`PULSE_SYNC=port:code:dir`) | The Kotlin `SyncEngine` against the real Node hub (`node desktop/scripts/sync-test-server.js <audio dir>`): pairing, both-way transfer, likes, lyrics, playlists, deletions, 401s |
+| `desktop/scripts/e2e.mjs` | Playwright drives the real Electron app on Xvfb: playback, seeking, a non-silent analyser, import, playlists, search, a real download, mini player, overlay, no console errors |
+| Room migrations | Migration SQL replayed in SQLite and compared with the `CREATE` statements Room generates |
+
+**Workflows:**
+- `ci.yml`: both test suites and Android lint on every push.
+- `release.yml`: on a `v*` tag, builds Windows (NSIS + zip), macOS (universal dmg/zip), Linux (AppImage + deb) and Android (split APKs), then publishes a GitHub Release.
+- `pages.yml`: deploys `website/`.
+
+## Known limits & ideas
+
+- **Desktop store:** one JSON file. It's fine into the thousands; for tens of thousands, move tracks to SQLite (`better-sqlite3`). The store API is small, so this is a contained change.
+- **Sync transport:** HTTP plus a token. Add TLS with a pinned certificate exchanged during pairing.
+- **Sync scope:** title and artist edits don't sync yet. Add `metaAt` and merge it like `likedAt`.
+- **Android signing:** CI signs with a throwaway key unless the `PULSE_KEYSTORE_*` secrets are set.
+- **yt-dlp dependency:** everything download-related is only as robust as yt-dlp, which is why auto-updating plus the nightly fallback matter.
+- **Ideas that fit the architecture:**
+  - Smart playlists: a filter plus sort stored on the playlist.
+  - Crossfade: two `<audio>` elements and two `MediaElementSource`s with gain ramps.
+  - Last.fm scrobbling: the play-count hook is already there.
+  - Desktop → phone "play here" handoff over the sync channel.
+
+---
+
+## Function index

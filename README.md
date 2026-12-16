@@ -9,6 +9,7 @@ A music player for Android, Windows, macOS and Linux, with downloads from links,
 <p align="center">
   <a href="https://github.com/Panos-Jr/Pulse/releases/latest"><b>Download</b></a> ·
   <a href="https://panos-jr.github.io/Pulse/">Website</a> ·
+  <a href="ARCHITECTURE.md">How it works</a> ·
   <a href="#build-it-yourself">Build</a>
 </p>
 
@@ -62,6 +63,8 @@ Grab the latest from **[Releases](https://github.com/Panos-Jr/Pulse/releases/lat
 | Sync | Client: mDNS discovery, background worker | Hub: local HTTP server, pairing, merge |
 
 The download engine updates itself (every 12 hours, falling back to the nightly build if a site changes), so most "download failed" problems fix themselves.
+
+**Deep dive:** [ARCHITECTURE.md](ARCHITECTURE.md) explains every subsystem with diagrams and links each of the ~580 functions to its line in the source.
 
 ## Build it yourself
 
