@@ -81,7 +81,7 @@ struct LibraryView: View {
     private func shuffleRow(_ list: [Track]) -> some View {
         HStack(spacing: 12) {
             Button { model.player.play(list.map(\.id), shuffled: false) } label: {
-                Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
+                Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity).foregroundStyle(Theme.onAccent)
             }.buttonStyle(.borderedProminent)
             Button { model.player.play(list.map(\.id), shuffled: true) } label: {
                 Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)

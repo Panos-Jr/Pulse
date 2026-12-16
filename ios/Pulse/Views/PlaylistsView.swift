@@ -72,7 +72,7 @@ struct PlaylistDetail: View {
                     Text(p.name).font(.title2.bold())
                     Text("\(songs.count) songs · \(formatTime(songs.reduce(0) { $0 + $1.durationMs }))").font(.subheadline).foregroundStyle(Theme.text2)
                     HStack(spacing: 12) {
-                        Button { model.player.play(songs.map(\.id), shuffled: false) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity) }
+                        Button { model.player.play(songs.map(\.id), shuffled: false) } label: { Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity).foregroundStyle(Theme.onAccent) }
                             .buttonStyle(.borderedProminent)
                         Button { model.player.play(songs.map(\.id), shuffled: true) } label: { Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity) }
                             .buttonStyle(.bordered)

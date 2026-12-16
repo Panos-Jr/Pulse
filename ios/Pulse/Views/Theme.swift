@@ -5,6 +5,8 @@ enum Theme {
     static let surface = Color(red: 0.09, green: 0.09, blue: 0.12)
     static let surface2 = Color(red: 0.13, green: 0.13, blue: 0.17)
     static let accent = Color(red: 0.616, green: 0.549, blue: 1.0)
+    /// Text/icons on the violet accent (dark, like the website's buttons).
+    static let onAccent = Color(red: 0.08, green: 0.06, blue: 0.18)
     static let accent2 = Color(red: 0.36, green: 0.86, blue: 0.82)
     static let text2 = Color.white.opacity(0.62)
     static let text3 = Color.white.opacity(0.38)

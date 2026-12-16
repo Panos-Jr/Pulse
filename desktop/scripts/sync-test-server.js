@@ -36,6 +36,7 @@ const remote = {
 const sync = new SyncServer({ store, artDir: art, tmpDir: path.join(dir, 'tmp'), remote });
 sync.start(+process.env.PORT || 47850).then((s) => {
   const p = sync.startPairing();
+  p.expires = Number.MAX_SAFE_INTEGER;   // CI starts the hub before a long build; keep the code valid until used
   console.log(JSON.stringify({ port: s.port, code: p.code, dir }));
 });
 process.on('SIGTERM', () => { store.flush(); process.exit(0); });
