@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pulse — paste a link, keep the song, sing every word</title>
-<meta name="description" content="Pulse turns YouTube, SoundCloud and Spotify links into a clean music library with time-synced lyrics that work offline. Windows, macOS, Linux and Android, synced over Wi-Fi.">
+<meta name="description" content="Pulse turns YouTube, SoundCloud and Spotify links into a clean music library with time-synced lyrics that work offline. Windows, macOS, Linux, Android and iPhone, synced over Wi-Fi.">
 <meta property="og:title" content="Pulse">
 <meta property="og:description" content="A music player with downloads, offline synced lyrics, playlists and Wi-Fi sync between phone and computer.">
 <meta property="og:image" content="screenshots/now-playing.png">
@@ -39,7 +39,7 @@ h1,h2,h3{font-family:'Space Grotesk',Inter,system-ui,sans-serif}
 <!-- Hero -->
 <section id="top" style="max-width: 1200px; margin: 0 auto; padding: 64px 24px 40px; text-align: center; position: relative">
   <div style="position: absolute; left: 50%; top: 40px; width: 900px; height: 520px; transform: translateX(-50%); background: radial-gradient(closest-side, rgba(157,140,255,0.22), transparent); pointer-events: none"></div>
-  <p style="position: relative; margin: 0 0 18px; display: inline-block; padding: 6px 14px; border: 1px solid #2a2a36; border-radius: 999px; color: #c9c0ff; font-size: 14px; font-weight: 600">Windows · macOS · Linux · Android</p>
+  <p style="position: relative; margin: 0 0 18px; display: inline-block; padding: 6px 14px; border: 1px solid #2a2a36; border-radius: 999px; color: #c9c0ff; font-size: 14px; font-weight: 600">Windows · macOS · Linux · Android · iPhone</p>
   <h1 style="position: relative; margin: 0 auto; max-width: 900px; font-size: clamp(44px, 7vw, 84px); line-height: 1.02; letter-spacing: -2.5px; font-weight: 700">Paste a link.<br>Keep the song.<br><span style="color: #9d8cff">Sing every word.</span></h1>
   <p style="position: relative; margin: 26px auto 0; max-width: 640px; font-size: 19px; color: #a9a9b8">Pulse turns YouTube, SoundCloud and Spotify links into a clean music library, with time-synced lyrics that work offline. Sleek on your desktop, snappy on your phone.</p>
   <div style="position: relative; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 34px">
@@ -193,8 +193,14 @@ h1,h2,h3{font-family:'Space Grotesk',Inter,system-ui,sans-serif}
       <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">Android 8 and newer. Allow “Install unknown apps” when asked.</p>
       <a id="dl-android" href="https://github.com/Panos-Jr/Pulse/releases/download/v1.0.0/Pulse-android-arm64-v8a.apk" style="text-align: center; background: #f3f3f7; color: #0b0b0f; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download .apk</a>
     </div>
+    <div style="padding: 26px; background: #15151c; border: 1px solid #22222c; border-radius: 20px; display: flex; flex-direction: column; gap: 10px">
+      <h3 style="margin: 0; font-size: 22px">iPhone</h3>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">iOS 17 and newer. Install the .ipa from your computer with <a href="https://sideloadly.io/index.html" style="color: #c9c0ff">Sideloadly</a> (free Apple ID works). Downloads run through Pulse on your computer.</p>
+      <a id="dl-ios" href="https://github.com/Panos-Jr/Pulse/releases/latest" style="text-align: center; background: #f3f3f7; color: #0b0b0f; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download .ipa</a>
+      <a href="https://sideloadly.io/index.html" style="text-align: center; color: #c9c0ff; padding: 6px; font-weight: 600; text-decoration: none; font-size: 14px">Get Sideloadly →</a>
+    </div>
   </div>
-  <p style="margin: 26px 0 0; text-align: center; color: #a9a9b8; font-size: 15px">Download not working, or need another format (portable .zip, .deb, older phones)? Get everything from <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="color: #c9c0ff">GitHub Releases</a>.</p>
+  <p style="margin: 26px 0 0; text-align: center; color: #a9a9b8; font-size: 15px">Download not working, or need another format (portable .zip, .deb, older phones)? Sideloaded iPhone apps need re-signing every 7 days with a free Apple ID (Sideloadly can do it automatically). Everything else is on <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="color: #c9c0ff">GitHub Releases</a>.</p>
 </section>
 
 <!-- FAQ -->
@@ -231,14 +237,15 @@ h1,h2,h3{font-family:'Space Grotesk',Inter,system-ui,sans-serif}
 // Buttons start on the v1.0.0 files; this upgrades them to the newest release and picks the visitor's platform.
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var ua = navigator.userAgent, os = /Android/i.test(ua) ? 'android' : /Mac/i.test(ua) && !/iPhone|iPad/.test(ua) ? 'mac' : /Win/i.test(ua) ? 'win' : /Linux/i.test(ua) ? 'linux' : null;
+  var ua = navigator.userAgent, os = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/.test(ua) ? 'ios' : /Mac/i.test(ua) && !/iPhone|iPad/.test(ua) ? 'mac' : /Win/i.test(ua) ? 'win' : /Linux/i.test(ua) ? 'linux' : null;
   var names = { win: 'Windows', mac: 'Mac', linux: 'Linux' };
   function hero() {
     if (os === 'android') { $('hero-dl').href = $('dl-android').href; $('hero-dl-label').textContent = 'Download for Android'; $('hero-android').href = '#download'; $('hero-android').textContent = 'Get it for your computer'; }
+    else if (os === 'ios') { $('hero-dl').href = '#download'; $('hero-dl-label').textContent = 'Get Pulse for iPhone'; $('hero-android').href = '#download'; $('hero-android').textContent = 'Get it for your computer'; }
     else if (os && names[os]) { $('hero-dl').href = $('dl-' + os).href; $('hero-dl-label').textContent = 'Download for ' + names[os]; $('hero-android').href = $('dl-android').href; }
   }
   hero();
-  var rules = { 'dl-win': /^Pulse-Setup-.*\.exe$/, 'dl-mac': /universal\.dmg$/, 'dl-linux': /\.AppImage$/, 'dl-android': /arm64-v8a\.apk$/ };
+  var rules = { 'dl-win': /^Pulse-Setup-.*\.exe$/, 'dl-mac': /universal\.dmg$/, 'dl-linux': /\.AppImage$/, 'dl-android': /arm64-v8a\.apk$/, 'dl-ios': /\.ipa$/ };
   fetch('https://api.github.com/repos/Panos-Jr/Pulse/releases/latest').then(function (r) { return r.ok ? r.json() : null; }).then(function (rel) {
     if (!rel || !rel.assets) return;
     Object.keys(rules).forEach(function (id) {

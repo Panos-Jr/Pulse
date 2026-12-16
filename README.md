@@ -4,7 +4,7 @@
 
 <h1 align="center">Pulse</h1>
 <p align="center"><b>Paste a link. Keep the song. Sing every word.</b><br>
-A music player for Android, Windows, macOS and Linux, with downloads from links, offline time-synced lyrics, playlists, and Wi-Fi sync between your phone and computer.</p>
+A music player for Android, iPhone, Windows, macOS and Linux, with downloads from links, offline time-synced lyrics, playlists, and Wi-Fi sync between your phone and computer.</p>
 
 <p align="center">
   <a href="https://github.com/Panos-Jr/Pulse/releases/latest"><b>Download</b></a> ·
@@ -36,6 +36,10 @@ A music player for Android, Windows, macOS and Linux, with downloads from links,
 - Pair your phone and computer once with a 6-digit code. Songs, lyrics, liked songs and playlists then sync both ways over your local network, never through the internet.
 - The newest edit wins, playlist deletions sync, and song deletions never do.
 
+**iPhone**
+- Library, player with lock-screen and Control Center controls, synced offline lyrics, liked songs, playlists and import from the Files app.
+- iOS can't run the download engine, so the iPhone hands links and searches to Pulse on your computer, which downloads them and syncs the songs back over Wi-Fi.
+
 <p align="center">
   <img src="docs/screenshots/playlist.png" width="420" alt="Playlist">
   <img src="docs/screenshots/sync.png" width="420" alt="Phone sync settings">
@@ -51,16 +55,17 @@ Grab the latest from **[Releases](https://github.com/Panos-Jr/Pulse/releases/lat
 | Windows 10/11 | `Pulse-Setup-*.exe` or the portable `.zip` | SmartScreen: *More info → Run anyway* (unsigned) |
 | macOS (Intel + Apple Silicon) | `Pulse-*-universal.dmg` | First launch: right-click → *Open* (unsigned) |
 | Linux | `.AppImage` or `.deb` | `chmod +x Pulse-*.AppImage` |
+| iPhone (iOS 17+) | `Pulse-iOS.ipa` | Unsigned: install it from your computer with [Sideloadly](https://sideloadly.io/index.html) using your Apple ID. A free Apple ID needs a re-sign every 7 days |
 
 ## How it works
 
-| | Android | Desktop |
-|---|---|---|
-| UI | Kotlin, Jetpack Compose | Electron, Preact |
-| Playback | Media3 / ExoPlayer | HTML audio + Web Audio (EQ, visualizer) |
-| Downloads | yt-dlp via youtubedl-android (QuickJS) | yt-dlp standalone (Electron's Node.js solves YouTube's challenge) |
-| Library | Room (SQLite) | JSON store |
-| Sync | Client: mDNS discovery, background worker | Hub: local HTTP server, pairing, merge |
+| | Android | iPhone | Desktop |
+|---|---|---|---|
+| UI | Kotlin, Jetpack Compose | Swift, SwiftUI | Electron, Preact |
+| Playback | Media3 / ExoPlayer | AVPlayer + Now Playing / remote commands | HTML audio + Web Audio (EQ, visualizer) |
+| Downloads | yt-dlp via youtubedl-android (QuickJS) | Sent to the paired computer | yt-dlp standalone (Electron's Node.js solves YouTube's challenge) |
+| Library | Room (SQLite) | JSON + files in the Files app | JSON store |
+| Sync | Client: mDNS discovery, background worker | Client: Bonjour discovery | Hub: local HTTP server, pairing, merge, remote downloads |
 
 The download engine updates itself (every 12 hours, falling back to the nightly build if a site changes), so most "download failed" problems fix themselves.
 
@@ -79,6 +84,12 @@ npm run dist:win          # or dist:mac / dist:linux
 cd android
 ./gradlew testDebugUnitTest
 ./gradlew assembleRelease # APKs in app/build/outputs/apk/release/
+
+# iPhone (macOS + Xcode 16, brew install xcodegen)
+cd ios
+xcodegen generate && open Pulse.xcodeproj
+scripts/ci.sh test        # unit, live-hub and UI tests on a simulator
+scripts/ci.sh ipa         # unsigned build/Pulse-iOS.ipa
 ```
 
 **Releases:** push a tag like `v1.0.1` and [`release.yml`](.github/workflows/release.yml) builds every platform and publishes them.
@@ -91,6 +102,7 @@ To sign Android builds with your own key (so updates install over each other), a
 
 ```
 android/    Pulse for Android
+ios/        Pulse for iPhone (XcodeGen project.yml)
 desktop/    Pulse for Windows, macOS and Linux
 website/    Landing page (GitHub Pages)
 docs/       Screenshots

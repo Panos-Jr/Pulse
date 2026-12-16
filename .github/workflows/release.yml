@@ -71,9 +71,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: android, path: android/out/*.apk, if-no-files-found: error }
 
+  ios:
+    name: iOS (unsigned IPA)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: ios/scripts/ci.sh ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: ios, path: ios/build/Pulse-iOS.ipa, if-no-files-found: error }
+
   publish:
     name: Publish release
-    needs: [desktop, android]
+    needs: [desktop, android, ios]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -94,5 +103,6 @@ jobs:
             | **macOS** (Intel + Apple Silicon) | `Pulse-*-universal.dmg`. First launch: right-click → Open |
             | **Linux** | `Pulse-*-x86_64.AppImage` or `.deb` |
             | **Android** | `Pulse-android-arm64-v8a.apk` (almost every phone); `armeabi-v7a` for older phones |
+            | **iPhone** (iOS 17+) | `Pulse-iOS.ipa`: install from your computer with [Sideloadly](https://sideloadly.io/index.html). Downloads run through Pulse on your computer, so pair them in the Computer tab |
 
             Unsigned builds: Windows SmartScreen and macOS Gatekeeper will warn the first time.

@@ -5,7 +5,7 @@ The [function index](#function-index) at the end lists **every** function and cl
 
 > Generated from the source by `scripts/gen-architecture.py` (line numbers are exact for this commit).
 
-**Contents:** [Big picture](#big-picture) · [Shared rules](#shared-rules-two-languages-one-behaviour) · [Downloads](#downloads) · [Lyrics](#lyrics) · [Library & storage](#library--storage) · [Playback](#playback) · [Desktop app](#desktop-app) · [Android app](#android-app) · [Wi-Fi sync](#wi-fi-sync) · [Testing & CI](#testing--ci) · [Limits & ideas](#known-limits--ideas) · [Function index](#function-index)
+**Contents:** [Big picture](#big-picture) · [Shared rules](#shared-rules-two-languages-one-behaviour) · [Downloads](#downloads) · [Lyrics](#lyrics) · [Library & storage](#library--storage) · [Playback](#playback) · [Desktop app](#desktop-app) · [Android app](#android-app) · [iPhone app](#iphone-app) · [Wi-Fi sync](#wi-fi-sync) · [Testing & CI](#testing--ci) · [Limits & ideas](#known-limits--ideas) · [Function index](#function-index)
 
 ---
 
@@ -26,9 +26,16 @@ flowchart LR
     M --> YT2[yt-dlp binary<br/>JS runtime = Electron's Node]
     M --> Hub[Sync hub · HTTP + mDNS]
   end
+  subgraph iPhone["iPhone (Swift · SwiftUI)"]
+    UI3[SwiftUI views] --> AM[AppModel]
+    AM --> Lib[(library.json + Files folder)]
+    AM --> AVP[Player · AVPlayer<br/>lock screen controls]
+    AM --> SM[SyncManager]
+  end
   WM -- "Wi-Fi: pair · manifest · files · merge" --> Hub
+  SM -- "Wi-Fi: same sync + download · jobs · search" --> Hub
   YT1 & YT2 --> Web[(YouTube · SoundCloud)]
-  WM & M --> LRC[(LRCLIB lyrics)]
+  WM & M & AM --> LRC[(LRCLIB lyrics)]
 ```
 
 | | Android | Desktop |
@@ -43,7 +50,7 @@ flowchart LR
 
 ## Shared rules (two languages, one behaviour)
 
-The apps share no code, but a few rules must behave **identically**. Each is implemented twice and pinned by tests with the same fixtures:
+The apps share no code (the iPhone app adds Swift versions of LRC parsing, sync keys and merge rules, pinned by the same fixtures), but a few rules must behave **identically**. Each is implemented twice and pinned by tests with the same fixtures:
 
 | Rule | Desktop | Android | Pinned by |
 |---|---|---|---|
@@ -51,7 +58,7 @@ The apps share no code, but a few rules must behave **identically**. Each is imp
 | LRC parsing | ⟦D/renderer/lrc.js:parseLrc⟧ | ⟦A/lyrics/LrcParser.kt:parse⟧ | same cases both sides |
 | yt-dlp output lines | ⟦D/main/parse.js:parseDownload⟧ | ⟦A/download/OutputParser.kt:parseDownload⟧ | real captured lines |
 | Spotify page parsing | ⟦D/main/parse.js:parseSpotify⟧ | ⟦A/download/OutputParser.kt:parseSpotify⟧ | same saved page `spotify_track.html` |
-| Sync content key | ⟦D/main/syncCore.js:contentKey⟧ | ⟦A/sync/SyncRules.kt:contentKey⟧ | `small.bin`/`large.bin` → `C_27814271…`, `C_9f2ea2f6…` |
+| Sync content key | ⟦D/main/syncCore.js:contentKey⟧ | ⟦A/sync/SyncRules.kt:contentKey⟧ | `small.bin`/`large.bin` → `C_27814271…`, `C_9f2ea2f6…` (also ⟦I/Sync/SyncRules.swift:contentKey⟧ on iPhone) |
 
 **Title cleanup:** brackets containing *official, video, audio, lyrics, visualiser, hd, hq, 4k, mv* or *free download* (whole words only, so "Audiomachine" survives) are dropped. The string is then split on the **first dash outside brackets** (⟦D/main/parse.js:dashOutsideBrackets⟧), so `Beat [Happy - Travel]` isn't misread as an artist. With no dash, the uploader becomes the artist, minus `- Topic` or `VEVO`.
 
@@ -183,6 +190,36 @@ flowchart TB
 - **UI:** `MainActivity` hosts a single Compose tree. Screens are swapped with `AnimatedContent` (library, search, playlist, sync), with the full-screen player sliding over them. The player is wrapped in a `Surface`, which both sets white content colour and blocks taps from reaching the library behind it.
 - **Shrinking:** release builds use R8. Workers and ViewModels are created by reflection; their library-provided keep rules preserve the constructors, and the yt-dlp wrapper's Jackson classes are kept explicitly (`proguard-rules.pro`).
 
+## iPhone app
+
+iOS doesn't allow an app to run yt-dlp (no Python, no JIT, no spawning processes), so the iPhone app is a full player whose **downloads run on your computer**. The hub gained three endpoints for this; the phone sends a link or a search, the computer's normal download queue runs it, and the finished songs arrive at the next sync.
+
+```mermaid
+sequenceDiagram
+  participant I as iPhone (SyncManager)
+  participant H as Desktop hub
+  participant D as Desktop downloader (yt-dlp)
+  I->>H: POST /api/search {q, source}
+  H->>D: search(engine, q, source)
+  H-->>I: results[title, artist, url, thumbnail]
+  I->>H: POST /api/download {url, label}
+  H->>D: add(url, {from: device name})
+  loop every 2 s while jobs are active
+    I->>H: GET /api/jobs
+  end
+  Note over I: a job finished with songs saved
+  I->>H: normal sync (manifest → GET /api/file/:key …)
+```
+
+- **Hub side:** ⟦D/main/sync.js:remoteDownload⟧, ⟦D/main/sync.js:remoteJobs⟧ and ⟦D/main/sync.js:remoteSearch⟧ call a small `remote` interface that `main.js` wires to the real downloader. `GET /api/hello` advertises `features: ["download","search"]`, so older hubs are detected and the phone asks you to update Pulse on the computer. Jobs started from a phone show "from <device>" in the desktop's Downloads view.
+- **State:** ⟦I/PulseApp.swift:AppModel⟧ owns everything; the classes are `@Observable` so SwiftUI redraws only what read a changed property. The playback position is a separate ⟦I/Core/Player.swift:PlaybackClock⟧, so the 10-per-second updates redraw just the progress bars and lyrics.
+- **Library:** ⟦I/Core/Library.swift:Library⟧ keeps songs and playlists in one JSON file (debounced atomic writes), audio in `Documents/Pulse` (visible in the Files app thanks to `UIFileSharingEnabled`), and art in Application Support. Files you drop into that folder are picked up by ⟦I/Core/Importer.swift:scanFolder⟧ when the app comes to the foreground; tags and artwork come from AVFoundation (⟦I/Core/Importer.swift:add⟧), and a same-named `.lrc` becomes lyrics.
+- **Playback:** ⟦I/Core/Player.swift:Player⟧ wraps `AVPlayer` with the background-audio mode, a queue with shuffle and repeat, headphone-unplug pause, interruption handling (calls, Siri), and lock-screen / Control Center controls via `MPRemoteCommandCenter` and ⟦I/Core/Player.swift:updateNowPlaying⟧.
+- **Lyrics:** ⟦I/Core/Lyrics.swift:Lrc⟧ is the same parser as the other apps; ⟦I/Core/Lyrics.swift:LrcLib⟧ uses the same lookup order (exact, then search within ±8 s), and failures throw so a network blip never marks a song as having no lyrics. Batches run three at a time with a retry pass (⟦I/Core/Lyrics.swift:fetchMissing⟧).
+- **Sync:** ⟦I/Sync/SyncEngine.swift:SyncEngine⟧ is a straight port of the Kotlin engine behind the same `SyncLocal` seam; ⟦I/Sync/SyncEngine.swift:IOSSyncLocal⟧ hashes files off the main thread once and caches the key. ⟦I/Sync/Discovery.swift:Discovery⟧ browses Bonjour with `NWBrowser` and resolves a service to IPv4 by opening a throwaway connection (⟦I/Sync/Discovery.swift:resolve⟧). The token lives in the Keychain (⟦I/Sync/Keychain.swift:Keychain⟧). ⟦I/Sync/SyncManager.swift:pollJobs⟧ watches the computer's downloads and starts a sync when one finishes.
+- **Permissions:** `NSLocalNetworkUsageDescription` + `NSBonjourServices` for discovery, and ATS allows plain HTTP to local addresses for the hub.
+- **Distribution:** CI builds an unsigned `Pulse-iOS.ipa` (`CODE_SIGNING_ALLOWED=NO`, `Payload/Pulse.app` zipped). [Sideloadly](https://sideloadly.io/index.html) signs it with your Apple ID when installing; free accounts need a re-sign every 7 days.
+
 ## Wi-Fi sync
 
 ```mermaid
@@ -231,12 +268,15 @@ sequenceDiagram
 | `desktop/test/*.test.js` (`npm test`) | Parsers, title cleanup, LRC, errors, sync keys and merge rules, using real captured yt-dlp and Spotify data |
 | `android/app/src/test` (`./gradlew testDebugUnitTest`) | The same rules in Kotlin, with the **same fixtures and expected values** |
 | `SyncIntegrationTest` (`PULSE_SYNC=port:code:dir`) | The Kotlin `SyncEngine` against the real Node hub (`node desktop/scripts/sync-test-server.js <audio dir>`): pairing, both-way transfer, likes, lyrics, playlists, deletions, 401s |
+| `ios/PulseTests` (`ios/scripts/ci.sh test`) | Swift rules with the same fixtures; `LiveHubTests` runs the real iOS sync code against the real Node hub (pairing, both-way sync, deletions, remote download/jobs/search) |
+| `ios/PulseUITests` | Drives the app on a simulator with a generated demo library: play/pause, full player, synced lyrics, tabs, pairing screen, with screenshots |
 | `desktop/scripts/e2e.mjs` | Playwright drives the real Electron app on Xvfb: playback, seeking, a non-silent analyser, import, playlists, search, a real download, mini player, overlay, no console errors |
 | Room migrations | Migration SQL replayed in SQLite and compared with the `CREATE` statements Room generates |
 
 **Workflows:**
 - `ci.yml`: both test suites and Android lint on every push.
-- `release.yml`: on a `v*` tag, builds Windows (NSIS + zip), macOS (universal dmg/zip), Linux (AppImage + deb) and Android (split APKs), then publishes a GitHub Release.
+- `ios.yml`: iOS unit, live-hub and UI tests on a macOS runner, plus the unsigned IPA.
+- `release.yml`: on a `v*` tag, builds Windows (NSIS + zip), macOS (universal dmg/zip), Linux (AppImage + deb), Android (split APKs) and iPhone (unsigned IPA), then publishes a GitHub Release.
 - `pages.yml`: deploys `website/`.
 
 ## Known limits & ideas

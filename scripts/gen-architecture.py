@@ -8,7 +8,7 @@
 import json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SHORT = {'D/': 'desktop/src/', 'A/': 'android/app/src/main/java/dev/pulse/player/'}
+SHORT = {'D/': 'desktop/src/', 'A/': 'android/app/src/main/java/dev/pulse/player/', 'I/': 'ios/Pulse/'}
 def full(short):
     for k, v in SHORT.items():
         if short.startswith(k): return v + short[len(k):]
@@ -24,11 +24,14 @@ JS = [re.compile(r'^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\
       re.compile(r'^\s*(?:export\s+)?class\s+([A-Za-z_$][\w$]*)')]
 KT = [re.compile(r'^\s*(?:(?:private|internal|override|suspend|operator|inline|public|protected)\s+)*fun\s+(?:<[^>]+>\s*)?(?:[\w.]+\.)?([A-Za-z_][\w]*)\s*\('),
       re.compile(r'^\s*(?:(?:private|internal|data|sealed|abstract|enum|public)\s+)*(?:class|object|interface)\s+([A-Za-z_][\w]*)')]
+SW = [re.compile(r'^\s*(?:@\w+\s+)*(?:(?:private|fileprivate|internal|public|static|override|mutating|nonisolated|@discardableResult|@MainActor)\s+)*func\s+([A-Za-z_][\w]*)\s*[(<]'),
+      re.compile(r'^\s*(?:@\w+\s+)*(?:(?:private|fileprivate|internal|public|final)\s+)*(?:class|struct|enum|protocol|actor)\s+([A-Za-z_][\w]*)')]
+SKIP_SW = {'Body', 'Res', 'Meta', 'CodingKeys', 'u32', 'u16', 'str', 'pick', 'stamp', 'makeUIView', 'updateUIView'}   # helpers nested in functions
 SKIP = {'if', 'for', 'while', 'switch', 'catch', 'constructor', 'return', 'function'}
 
 def scan():
     files = []
-    for base, ext in (('desktop/src', '.js'), ('android/app/src/main/java', '.kt')):
+    for base, ext in (('desktop/src', '.js'), ('android/app/src/main/java', '.kt'), ('ios/Pulse', '.swift')):
         for d, _, fs in os.walk(os.path.join(ROOT, base)):
             files += [os.path.relpath(os.path.join(d, f), ROOT) for f in sorted(fs) if f.endswith(ext)]
     inv = {}
@@ -36,11 +39,12 @@ def scan():
         lines = open(os.path.join(ROOT, f), encoding='utf-8').read().split('\n')
         items = []
         for i, l in enumerate(lines, 1):
-            for p in (KT if f.endswith('.kt') else JS):
+            for p in (KT if f.endswith('.kt') else SW if f.endswith('.swift') else JS):
                 m = p.match(l)
-                if not m or m.group(1) in SKIP: continue
-                kind = 'class' if re.search(r'\b(class|object|interface)\b', l[:m.start(1)]) else 'fn'
+                if not m or m.group(1) in SKIP or (f.endswith('.swift') and m.group(1) in SKIP_SW): continue
+                kind = 'class' if re.search(r'\b(class|object|interface|struct|enum|protocol|actor)\b', l[:m.start(1)]) else 'fn'
                 doc, j = [], i - 2
+                while j >= 0 and re.match(r'^\s*(@[\w()]+\s*)+$', lines[j]): j -= 1   # Swift attributes on their own line
                 while j >= 0 and re.match(r'^\s*(//|\*|/\*\*|\*/)', lines[j]): doc.insert(0, lines[j].strip()); j -= 1
                 trail = re.search(r'//\s*(.+)$', l)
                 d = ' '.join(x.lstrip('/*').strip() for x in doc if x.lstrip('/*').strip()) or (trail.group(1) if trail else '')
@@ -67,7 +71,7 @@ def main():
     if bad: sys.exit(f'Unknown references: {bad}')
 
     groups = [('Desktop · main process', 'desktop/src/main/'), ('Desktop · renderer (UI)', 'desktop/src/renderer/'),
-              ('Android', 'android/app/src/main/java/')]
+              ('Android', 'android/app/src/main/java/'), ('iPhone', 'ios/Pulse/')]
     seen, missing, total = {}, [], 0
     out += '\nEvery function and class, by file. Click a name to jump to its line.\n'
     for title, prefix in groups:
@@ -89,6 +93,7 @@ def main():
                 total += 1
     out += f'\n<sub>{total} functions and classes indexed.</sub>\n'
     open(os.path.join(ROOT, 'ARCHITECTURE.md'), 'w', encoding='utf-8').write(out)
+    if os.environ.get('LIST_MISSING'): print('\n'.join(f'{a} {b}' for a, b in missing))
     print(f'ARCHITECTURE.md: {total} symbols, {len(out)//1024} KB' + (f', {len(missing)} without description: {missing[:10]}' if missing else ''))
 
 main()
