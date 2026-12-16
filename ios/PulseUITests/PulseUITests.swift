@@ -42,7 +42,9 @@ final class PulseUITests: XCTestCase {
         assertOnScreen(["np.close", "np.playpause", "np.like", "np.lyrics"])
 
         app.buttons["np.lyrics"].tap()
-        XCTAssertTrue(app.staticTexts["City lights are humming low"].waitForExistence(timeout: 5), "synced lyrics show")
+        // lines scrolled far out of view aren't kept, so look for any line of the song
+        let lines = ["City lights are humming low", "Every window's got a glow", "Turn it up and let it go", "We're the pulse below", "Neon skyline, take me home"]
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label IN %@", lines)).firstMatch.waitForExistence(timeout: 5), "synced lyrics show")
         sleep(3)
         shot("ios-lyrics")
 

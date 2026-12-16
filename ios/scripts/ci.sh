@@ -53,10 +53,13 @@ for rt,devs in d.items():
     if x["name"].startswith("iPhone") and "SE" not in x["name"] and (best is None or v>best[0]): best=(v,x["udid"],x["name"])
 print(best[1]); print("simulator:",best[2],best[0],file=sys.stderr)')
 
+curl -sS -m 5 "http://127.0.0.1:$PORT/api/hello" && echo " ← hub answers before tests"
 set +e
 TEST_RUNNER_PULSE_SYNC="$PORT:$CODE" TEST_RUNNER_SCREENSHOT_DIR="$PWD/build/screenshots" \
 xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "id=$UDID" -derivedDataPath build/dd \
   -resultBundlePath build/Tests.xcresult CODE_SIGNING_ALLOWED=NO test > build/test.log 2>&1
 rc=$?; set -e
+kill -0 $HUB 2>/dev/null && echo "hub still running" || echo "hub had exited"
+echo "--- hub log"; tail -30 build/hub.err
 grep -E "Test Case .*(passed|failed|skipped)|Executed|sync 1 with|\*\* TEST" build/test.log | tail -40
 if [ $rc -ne 0 ]; then annotate build/test.log; tail -60 build/test.log; exit $rc; fi

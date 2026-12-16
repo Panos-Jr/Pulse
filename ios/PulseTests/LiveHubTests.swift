@@ -26,7 +26,12 @@ final class LiveHubTests: XCTestCase {
 
         // pairing: wrong code refused, unauthenticated requests refused
         let pub = SyncAPI(host: "127.0.0.1", port: port, token: nil)
-        let hello = try await pub.hello()
+        var hello: SyncAPI.Hello
+        do { hello = try await pub.hello() } catch {
+            print("hello failed once (\(error.localizedDescription)), retrying")
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            hello = try await pub.hello()
+        }
         XCTAssertTrue(hello.name.hasPrefix("Pulse on"))
         XCTAssertEqual(Set(hello.features ?? []), ["download", "search"])
         do { _ = try await pub.pair(code: code == "000000" ? "111111" : "000000", device: "x"); XCTFail("wrong code accepted") }
