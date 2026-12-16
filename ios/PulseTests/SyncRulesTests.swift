@@ -90,7 +90,8 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(name, "A_B - Song_.wav")
         try Demo.wav(freq: 440, seconds: 1).write(to: lib.musicDir.appendingPathComponent(name))
         let imp = Importer(library: lib)
-        XCTAssertTrue(await imp.add(existing: name))
+        let added = await imp.add(existing: name)
+        XCTAssertTrue(added)
         let id = try XCTUnwrap(lib.tracks.first?.id)
         XCTAssertEqual(lib.tracks.first?.artist, "A_B")
         let p = lib.createPlaylist("Mix", ids: [id])
@@ -104,6 +105,7 @@ final class LibraryTests: XCTestCase {
         XCTAssertGreaterThan(again.tracks[0].likedAt, 0)
         XCTAssertNotNil(again.playlist(p.id)?.deletedAt, "deleted playlists stay as tombstones")
         XCTAssertTrue(again.livePlaylists.isEmpty)
-        XCTAssertEqual(await imp.scanFolder(), 0, "known files aren't imported twice")
+        let rescanned = await imp.scanFolder()
+        XCTAssertEqual(rescanned, 0, "known files aren't imported twice")
     }
 }

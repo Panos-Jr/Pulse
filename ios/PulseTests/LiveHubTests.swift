@@ -18,7 +18,8 @@ final class LiveHubTests: XCTestCase {
         // a song that only the phone has, liked, in a phone-only playlist
         let name = "Phone Artist - Phone Song.wav"
         try Demo.wav(freq: 300, seconds: 2).write(to: lib.musicDir.appendingPathComponent(name))
-        XCTAssertTrue(await Importer(library: lib).add(existing: name))
+        let added = await Importer(library: lib).add(existing: name)
+        XCTAssertTrue(added)
         let mineId = try XCTUnwrap(lib.tracks.first?.id)
         lib.toggleLike(mineId)
         let pl = lib.createPlaylist("On The Go", ids: [mineId])

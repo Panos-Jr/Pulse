@@ -95,7 +95,7 @@ final class Importer {
     }
 
     /// "Artist - Title" from a file name (the dash must be outside brackets).
-    static func splitName(_ s: String) -> (String?, String) {
+    nonisolated static func splitName(_ s: String) -> (String?, String) {
         var depth = 0
         let chars = Array(s)
         for i in chars.indices {
@@ -112,7 +112,7 @@ final class Importer {
         return (nil, s.trimmingCharacters(in: .whitespaces))
     }
 
-    static func apply(_ text: String, to t: inout Track) {
+    nonisolated static func apply(_ text: String, to t: inout Track) {
         if Lrc.parse(text).isEmpty { t.lyricsPlain = text; t.lyricsSynced = nil } else { t.lyricsSynced = text }
         t.lyricsState = .found; t.lyricsAt = nowMs()
     }
