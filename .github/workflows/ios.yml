@@ -1,0 +1,37 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', 'desktop/src/main/sync*.js', 'desktop/scripts/sync-test-server.js', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**']
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: iOS tests (unit, live hub, UI)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: ios/scripts/ci.sh test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-test-results
+          path: |
+            ios/build/screenshots
+            ios/build/test.log
+            ios/build/hub.err
+          if-no-files-found: ignore
+
+  ipa:
+    name: Unsigned IPA
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: ios/scripts/ci.sh ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: ios-ipa, path: ios/build/Pulse-iOS.ipa, if-no-files-found: error }

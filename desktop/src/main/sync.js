@@ -16,9 +16,10 @@ const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const PROTOCOL = 1;
 
 class SyncServer extends EventEmitter {
-  constructor({ store, artDir, tmpDir, version = '1.0.0' }) {
+  /** remote (optional): {add(text, opts), jobs(), search(q, source)} — lets a phone use this computer's downloader. */
+  constructor({ store, artDir, tmpDir, version = '1.0.0', remote = null }) {
     super();
-    Object.assign(this, { store, artDir, tmpDir, version });
+    Object.assign(this, { store, artDir, tmpDir, version, remote });
     this.server = null; this.port = null; this.pairing = null; this.bonjour = null; this.active = new Map();
     fs.mkdirSync(tmpDir, { recursive: true });
   }
@@ -100,7 +101,7 @@ class SyncServer extends EventEmitter {
     if (parts[0] !== 'api') return this.fail(res, 404, 'Not found');
     const route = `${req.method} ${parts[1] || ''}`;
 
-    if (route === 'GET hello') return this.send(res, 200, { app: 'pulse', protocol: PROTOCOL, name: this.name, version: this.version });
+    if (route === 'GET hello') return this.send(res, 200, { app: 'pulse', protocol: PROTOCOL, name: this.name, version: this.version, features: this.remote ? ['download', 'search'] : [] });
     if (route === 'POST pair') return this.pair(req, res);
 
     const dev = this.device(req);
@@ -117,6 +118,9 @@ class SyncServer extends EventEmitter {
       case 'PUT file': return this.receiveFile(req, res, parts[2]);
       case 'PUT art': return this.receiveArt(req, res, parts[2]);
       case 'POST merge': return this.merge(req, res, dev);
+      case 'POST download': return this.remoteDownload(req, res, dev);
+      case 'GET jobs': return this.remoteJobs(res);
+      case 'POST search': return this.remoteSearch(req, res);
       default: return this.fail(res, 404, 'Unknown route');
     }
   }
@@ -232,6 +236,31 @@ class SyncServer extends EventEmitter {
     this.emit('synced', { device: dev.name, tracks: out.length, playlists: merged.filter((p) => !p.deletedAt).length });
     this.changed();
     return this.send(res, 200, { tracks: out, playlists: merged });
+  }
+
+  // ── Remote downloads: the iPhone can't run yt-dlp, so it asks this computer to ──
+  async remoteDownload(req, res, dev) {
+    if (!this.remote) return this.fail(res, 501, 'Downloads are not available on this computer');
+    const { url, label } = await this.json(req, 64 * 1024);
+    const r = this.remote.add(String(url || ''), { label: label ? String(label).slice(0, 200) : undefined, from: dev.name });
+    return r.ok ? this.send(res, 200, { ok: true, id: r.id || null, duplicate: !!r.duplicate }) : this.fail(res, 400, r.error || 'Not a link');
+  }
+  remoteJobs(res) {
+    if (!this.remote) return this.send(res, 200, { jobs: [] });
+    const jobs = this.remote.jobs().slice(0, 50).map((j) => ({
+      id: j.id, url: j.url, label: j.playlistName || j.label || null, state: j.state, status: j.status,
+      progress: j.progress, error: j.error, saved: j.saved || 0, createdAt: j.createdAt,
+    }));
+    return this.send(res, 200, { jobs });
+  }
+  async remoteSearch(req, res) {
+    if (!this.remote) return this.fail(res, 501, 'Search is not available on this computer');
+    const { q, source } = await this.json(req, 16 * 1024);
+    if (!q || !String(q).trim()) return this.send(res, 200, { results: [] });
+    try {
+      const results = await this.remote.search(String(q).slice(0, 200), source === 'soundcloud' ? 'soundcloud' : 'youtube');
+      return this.send(res, 200, { results });
+    } catch (e) { return this.fail(res, 502, e.message || 'Search failed'); }
   }
 
   applyPlaylists(merged, map) {

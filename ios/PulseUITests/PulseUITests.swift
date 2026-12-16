@@ -1,0 +1,68 @@
+import XCTest
+
+/// Drives the app with the `-demo` library. Screenshots go to $SCREENSHOT_DIR when set (CI uploads them).
+final class PulseUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-demo"]
+        app.launch()
+    }
+
+    private func shot(_ name: String) {
+        let s = XCUIScreen.main.screenshot()
+        let a = XCTAttachment(screenshot: s); a.name = name; a.lifetime = .keepAlways; add(a)
+        if let dir = ProcessInfo.processInfo.environment["SCREENSHOT_DIR"] {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? s.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        }
+    }
+
+    func testPlayAndLyricsFlow() {
+        let song = app.descendants(matching: .any)["song.Neon Skyline"]
+        XCTAssertTrue(song.waitForExistence(timeout: 10))
+        shot("ios-library")
+        song.tap()
+
+        let mini = app.descendants(matching: .any)["miniplayer"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 5), "mini player appears after tapping a song")
+        XCTAssertEqual(app.buttons["mini.playpause"].label, "Pause", "playing")
+        app.buttons["mini.playpause"].tap()
+        XCTAssertEqual(app.buttons["mini.playpause"].label, "Play", "paused")
+        app.buttons["mini.playpause"].tap()
+
+        mini.tap()
+        let title = app.staticTexts["np.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Neon Skyline")
+        sleep(2)
+        shot("ios-now-playing")
+
+        app.buttons["np.lyrics"].tap()
+        XCTAssertTrue(app.staticTexts["City lights are humming low"].waitForExistence(timeout: 5), "synced lyrics show")
+        sleep(3)
+        shot("ios-lyrics")
+
+        app.buttons["Next"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["np.title"].label != "Neon Skyline")
+        app.buttons["np.close"].tap()
+        XCTAssertTrue(mini.waitForExistence(timeout: 5))
+    }
+
+    func testTabsAndPairingScreen() {
+        app.buttons["Playlists"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["playlist.Late night"].waitForExistence(timeout: 5))
+        shot("ios-playlists")
+
+        app.tabBars.buttons["Get music"].tap()
+        XCTAssertTrue(app.staticTexts["Downloads go through your computer"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Computer"].tap()
+        XCTAssertTrue(app.staticTexts["Pair with Pulse on your computer"].waitForExistence(timeout: 5))
+        shot("ios-computer")
+        app.buttons["pair.manual"].tap()
+        XCTAssertTrue(app.textFields["pair.address"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["pair.submit"].isEnabled, "can't pair without a code")
+    }
+}

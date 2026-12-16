@@ -1,0 +1,79 @@
+// The sync hub over real HTTP: pairing, auth, manifest, uploads, merge, and remote downloads/search.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { Store } = require('../src/main/store');
+const { SyncServer } = require('../src/main/sync');
+
+async function hub() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
+  const music = path.join(dir, 'music'); fs.mkdirSync(music);
+  fs.writeFileSync(path.join(music, 'a.mp3'), Buffer.alloc(4000, 7));
+  const store = new Store(path.join(dir, 'lib.json'));
+  store.setSettings({ musicDir: music });
+  store.upsert({ id: 'Youtube_a', origin: 'download', path: path.join(music, 'a.mp3'), title: 'A', artist: 'X', durationMs: 1000, liked: true, likedAt: 10 });
+  const added = [];
+  const remote = {
+    add: (t, o) => (/^https?:/.test(t) ? (added.push([t, o]), { ok: true, id: 'dl_1' }) : { ok: false, error: "That doesn't look like a link" }),
+    jobs: () => [{ id: 'dl_1', url: 'https://x', label: 'Song', state: 'running', status: 'Downloading', progress: 42, error: null, newIds: ['secret'] }],
+    search: async (q, s) => [{ id: '1', key: 'Youtube_1', title: q, artist: s, durationSec: 100, url: 'https://y', thumbnail: null, source: s }],
+  };
+  const sync = new SyncServer({ store, artDir: path.join(dir, 'art'), tmpDir: path.join(dir, 'tmp'), remote });
+  fs.mkdirSync(path.join(dir, 'art'));
+  const { port } = await sync.start(47900 + Math.floor(Math.random() * 90));
+  const base = `http://127.0.0.1:${port}/api`;
+  return { sync, store, base, added, dir };
+}
+const j = (r) => r.json();
+
+test('pairing, auth and remote downloads', async () => {
+  const { sync, base, added } = await hub();
+  try {
+    const hello = await fetch(`${base}/hello`).then(j);
+    assert.deepEqual(hello.features, ['download', 'search']);
+    assert.equal((await fetch(`${base}/manifest`)).status, 401);
+    assert.equal((await fetch(`${base}/pair`, { method: 'POST', body: JSON.stringify({ code: '1', device: 'x' }) })).status, 403);   // not open
+    const { code } = sync.startPairing();
+    assert.equal((await fetch(`${base}/pair`, { method: 'POST', body: JSON.stringify({ code: 'nope', device: 'x' }) })).status, 403);
+    const { token } = await fetch(`${base}/pair`, { method: 'POST', body: JSON.stringify({ code, device: 'iPhone' }) }).then(j);
+    const auth = { Authorization: `Bearer ${token}` };
+
+    const m = await fetch(`${base}/manifest`, { headers: auth }).then(j);
+    assert.deepEqual(m.tracks.map((t) => [t.key, t.liked]), [['Youtube_a', true]]);
+
+    const bad = await fetch(`${base}/download`, { method: 'POST', headers: auth, body: JSON.stringify({ url: 'hello' }) });
+    assert.equal(bad.status, 400);
+    const ok = await fetch(`${base}/download`, { method: 'POST', headers: auth, body: JSON.stringify({ url: 'https://youtu.be/x', label: 'Song' }) }).then(j);
+    assert.equal(ok.id, 'dl_1');
+    assert.deepEqual(added[0], ['https://youtu.be/x', { label: 'Song', from: 'iPhone' }]);
+
+    const jobs = await fetch(`${base}/jobs`, { headers: auth }).then(j);
+    assert.equal(jobs.jobs[0].progress, 42); assert.equal(jobs.jobs[0].newIds, undefined);   // internal fields stay private
+
+    const s = await fetch(`${base}/search`, { method: 'POST', headers: auth, body: JSON.stringify({ q: 'odesza', source: 'soundcloud' }) }).then(j);
+    assert.equal(s.results[0].title, 'odesza'); assert.equal(s.results[0].source, 'soundcloud');
+    assert.equal((await fetch(`${base}/search`, { method: 'POST', body: '{}' })).status, 401);
+  } finally { await sync.stop(); }
+});
+
+test('upload + merge round trip', async () => {
+  const { sync, store, base } = await hub();
+  try {
+    const { code } = sync.startPairing();
+    const { token } = await fetch(`${base}/pair`, { method: 'POST', body: JSON.stringify({ code, device: 'p' }) }).then(j);
+    const auth = { Authorization: `Bearer ${token}` };
+    const meta = Buffer.from(JSON.stringify({ title: 'Up', artist: 'Phone', ext: 'mp3', durationMs: 5 })).toString('base64');
+    const up = await fetch(`${base}/file/C_abc123`, { method: 'PUT', headers: { ...auth, 'X-Pulse-Meta': meta }, body: Buffer.alloc(3000, 1) }).then(j);
+    assert.ok(up.ok);
+    assert.ok(fs.existsSync(store.track('Sync_C_abc123').path));
+    const merged = await fetch(`${base}/merge`, { method: 'POST', headers: auth, body: JSON.stringify({
+      tracks: [{ key: 'Youtube_a', liked: false, likedAt: 99 }],
+      playlists: [{ id: 'p1', name: 'Mix', keys: ['Youtube_a', 'C_abc123'], createdAt: 1, updatedAt: 5, deletedAt: null }],
+    }) }).then(j);
+    assert.equal(merged.tracks[0].liked, false);
+    assert.equal(store.track('Youtube_a').liked, false);
+    assert.deepEqual(store.playlist('p1').trackIds, ['Youtube_a', 'Sync_C_abc123']);
+  } finally { await sync.stop(); }
+});

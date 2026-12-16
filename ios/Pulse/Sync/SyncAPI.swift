@@ -1,0 +1,112 @@
+import Foundation
+
+struct SyncError: LocalizedError {
+    let message: String; let status: Int
+    var errorDescription: String? { message }
+}
+
+/// HTTP client for the Pulse hub on your computer (desktop sync.js). Everything but hello/pair carries the device token.
+struct SyncAPI: Sendable {
+    let host: String
+    let port: Int
+    var token: String?
+
+    private var base: String { "http://\(host.contains(":") ? "[\(host)]" : host):\(port)/api/" }
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 60
+        c.timeoutIntervalForResource = 60 * 60
+        c.waitsForConnectivity = false
+        return URLSession(configuration: c)
+    }()
+
+    private func request(_ path: String, _ method: String = "GET", timeout: TimeInterval = 15) -> URLRequest {
+        let enc = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+        var r = URLRequest(url: URL(string: base + enc)!, timeoutInterval: timeout)
+        r.httpMethod = method
+        if let token { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        return r
+    }
+    private func check(_ data: Data, _ res: URLResponse) throws -> Data {
+        let code = (res as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            let msg = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+            throw SyncError(message: msg ?? (code == 401 ? "This phone isn't paired any more" : "Your computer answered \(code)"), status: code)
+        }
+        return data
+    }
+    private func send<T: Decodable>(_ r: URLRequest, as: T.Type) async throws -> T {
+        let (d, res) = try await Self.session.data(for: r)
+        return try JSONDecoder().decode(T.self, from: try check(d, res))
+    }
+    private func post<T: Decodable>(_ path: String, _ body: some Encodable, timeout: TimeInterval = 60, as t: T.Type) async throws -> T {
+        var r = request(path, "POST", timeout: timeout)
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONEncoder().encode(body)
+        return try await send(r, as: t)
+    }
+
+    struct Hello: Decodable { var app: String; var protocol_: Int?; var name: String; var version: String?; var features: [String]?
+        enum CodingKeys: String, CodingKey { case app, protocol_ = "protocol", name, version, features } }
+    func hello() async throws -> Hello {
+        let h = try await send(request("hello", timeout: 5), as: Hello.self)
+        guard h.app == "pulse" else { throw SyncError(message: "That isn't Pulse", status: 0) }
+        return h
+    }
+    /// Returns (token, computer name).
+    func pair(code: String, device: String) async throws -> (String, String) {
+        struct Body: Encodable { let code: String; let device: String }
+        struct Res: Decodable { let token: String; let name: String }
+        let r = try await post("pair", Body(code: code, device: device), timeout: 15, as: Res.self)
+        return (r.token, r.name)
+    }
+    func manifest() async throws -> Manifest { try await send(request("manifest", timeout: 120), as: Manifest.self) }
+
+    /// Streams a song to a temp file (no memory spike for long mixes).
+    func download(_ key: String, to dest: URL) async throws {
+        let (tmp, res) = try await Self.session.download(for: request("file/\(key)", timeout: 60))
+        _ = try check(Data(), res)
+        try? FileManager.default.removeItem(at: dest)
+        try FileManager.default.moveItem(at: tmp, to: dest)
+    }
+    func downloadArt(_ key: String, to dest: URL) async -> Bool {
+        guard let (d, res) = try? await Self.session.data(for: request("art/\(key)")),
+              (res as? HTTPURLResponse)?.statusCode == 200, !d.isEmpty else { return false }
+        return (try? d.write(to: dest)) != nil
+    }
+    func upload(_ t: WireTrack, file: URL) async throws {
+        struct Meta: Encodable { let title: String; let artist: String; let album: String?; let durationMs: Int64; let ext: String }
+        var r = request("file/\(t.key)", "PUT", timeout: 120)
+        let meta = try JSONEncoder().encode(Meta(title: t.title, artist: t.artist, album: t.album, durationMs: t.durationMs, ext: t.ext))
+        r.setValue(meta.base64EncodedString(), forHTTPHeaderField: "X-Pulse-Meta")
+        r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let (d, res) = try await Self.session.upload(for: r, fromFile: file)
+        _ = try check(d, res)
+    }
+    func uploadArt(_ key: String, data: Data, mime: String) async throws {
+        var r = request("art/\(key)", "PUT")
+        r.setValue(mime, forHTTPHeaderField: "Content-Type")
+        let (d, res) = try await Self.session.upload(for: r, from: data)
+        _ = try check(d, res)
+    }
+    func merge(tracks: [WireMeta], playlists: [WirePlaylist]) async throws -> MergeResult {
+        struct Body: Encodable { let tracks: [WireMeta]; let playlists: [WirePlaylist] }
+        return try await post("merge", Body(tracks: tracks, playlists: playlists), timeout: 120, as: MergeResult.self)
+    }
+
+    // Remote downloads & search: run by the computer's downloader.
+    struct Queued: Decodable { var ok: Bool; var id: String?; var duplicate: Bool? }
+    func requestDownload(_ url: String, label: String? = nil) async throws -> Queued {
+        struct Body: Encodable { let url: String; let label: String? }
+        return try await post("download", Body(url: url, label: label), timeout: 20, as: Queued.self)
+    }
+    func jobs() async throws -> [RemoteJob] {
+        struct Res: Decodable { var jobs: [RemoteJob] }
+        return try await send(request("jobs", timeout: 10), as: Res.self).jobs
+    }
+    func search(_ q: String, source: String) async throws -> [SearchHit] {
+        struct Body: Encodable { let q: String; let source: String }
+        struct Res: Decodable { var results: [SearchHit] }
+        return try await post("search", Body(q: q, source: source), timeout: 60, as: Res.self).results
+    }
+}

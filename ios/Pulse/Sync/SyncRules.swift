@@ -1,0 +1,143 @@
+import CryptoKit
+import Foundation
+
+/// The sync rules shared by every Pulse app (desktop syncCore.js, Android SyncRules.kt). Same algorithm, same test fixtures.
+enum SyncRules {
+    static let chunk = 256 * 1024
+
+    /// Content fingerprint: SHA-1 of the whole file (≤512 KiB) or its first+last 256 KiB, then the size as text.
+    static func contentKey(_ url: URL) throws -> String {
+        let h = try FileHandle(forReadingFrom: url)
+        defer { try? h.close() }
+        let size = Int(try h.seekToEnd())
+        var sha = Insecure.SHA1()
+        try h.seek(toOffset: 0)
+        if size <= 2 * chunk {
+            sha.update(data: try h.read(upToCount: size) ?? Data())
+        } else {
+            sha.update(data: try h.read(upToCount: chunk) ?? Data())
+            try h.seek(toOffset: UInt64(size - chunk))
+            sha.update(data: try h.read(upToCount: chunk) ?? Data())
+        }
+        sha.update(data: Data(String(size).utf8))
+        let hex = sha.finalize().map { String(format: "%02x", $0) }.joined()
+        return "C_" + hex.prefix(24)
+    }
+
+    private static let downloadKey = try! NSRegularExpression(pattern: #"^(Youtube|Soundcloud|Bandcamp|Vimeo|Generic|[A-Z][A-Za-z]+)_[\w-]+$"#)
+    static func isSourceKey(_ k: String?) -> Bool {
+        guard let k, !k.hasPrefix("C_"), !k.hasPrefix("Local_"), !k.hasPrefix("Sync_") else { return false }
+        return downloadKey.firstMatch(in: k, range: NSRange(location: 0, length: (k as NSString).length)) != nil
+    }
+    /// Local track id for a song received from the computer.
+    static func idForKey(_ key: String) -> String { isSourceKey(key) ? key : "Sync_" + key }
+
+    /// Newest wins per field group; an unstamped "no lyrics" never beats real lyrics.
+    static func mergeMeta(_ a: WireMeta, _ b: WireMeta) -> WireMeta {
+        let like = b.likedAt > a.likedAt ? b : a
+        var lyr = b.lyricsAt > a.lyricsAt ? b : a
+        let other = lyr == a ? b : a
+        if !lyr.hasLyrics && other.hasLyrics && !(lyr.lyricsAt > 0) { lyr = other }
+        return WireMeta(key: a.key, liked: like.liked, likedAt: like.likedAt,
+                        lyricsSynced: lyr.lyricsSynced, lyricsPlain: lyr.lyricsPlain,
+                        lyricsOffsetMs: lyr.lyricsOffsetMs, lyricsAt: lyr.lyricsAt, plays: max(a.plays, b.plays))
+    }
+
+    /// Newest change (edit or deletion) wins; deletions stay as tombstones.
+    static func mergePlaylists(_ local: [WirePlaylist], _ remote: [WirePlaylist]) -> [WirePlaylist] {
+        func stamp(_ p: WirePlaylist) -> Int64 { max(p.updatedAt, p.deletedAt ?? 0) }
+        var out = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for r in remote { if let l = out[r.id], stamp(r) <= stamp(l) { continue }; out[r.id] = r }
+        return out.values.sorted { $0.createdAt < $1.createdAt }
+    }
+}
+
+// MARK: wire types (JSON, same field names as the hub)
+
+struct WireTrack: Codable, Equatable {
+    var key: String
+    var title: String
+    var artist: String
+    var album: String?
+    var durationMs: Int64 = 0
+    var ext: String
+    var size: Int64 = 0
+    var hasArt: Bool = false
+    var liked: Bool = false
+    var likedAt: Int64 = 0
+    var plays: Int = 0
+    var lyricsSynced: String?
+    var lyricsPlain: String?
+    var lyricsOffsetMs: Int64 = 0
+    var lyricsAt: Int64 = 0
+
+    var meta: WireMeta { WireMeta(key: key, liked: liked, likedAt: likedAt, lyricsSynced: lyricsSynced, lyricsPlain: lyricsPlain, lyricsOffsetMs: lyricsOffsetMs, lyricsAt: lyricsAt, plays: plays) }
+}
+
+/// The part of a song that merges (likes, lyrics, plays).
+struct WireMeta: Codable, Equatable {
+    var key: String
+    var liked: Bool = false
+    var likedAt: Int64 = 0
+    var lyricsSynced: String?
+    var lyricsPlain: String?
+    var lyricsOffsetMs: Int64 = 0
+    var lyricsAt: Int64 = 0
+    var plays: Int = 0
+    var hasLyrics: Bool { (lyricsSynced?.isEmpty == false) || (lyricsPlain?.isEmpty == false) }
+
+    init(key: String, liked: Bool = false, likedAt: Int64 = 0, lyricsSynced: String? = nil, lyricsPlain: String? = nil, lyricsOffsetMs: Int64 = 0, lyricsAt: Int64 = 0, plays: Int = 0) {
+        self.key = key; self.liked = liked; self.likedAt = likedAt; self.lyricsSynced = lyricsSynced
+        self.lyricsPlain = lyricsPlain; self.lyricsOffsetMs = lyricsOffsetMs; self.lyricsAt = lyricsAt; self.plays = plays
+    }
+    // Missing numbers decode as 0 (older hubs / partial objects)
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        liked = try c.decodeIfPresent(Bool.self, forKey: .liked) ?? false
+        likedAt = try c.decodeIfPresent(Int64.self, forKey: .likedAt) ?? 0
+        lyricsSynced = try c.decodeIfPresent(String.self, forKey: .lyricsSynced)
+        lyricsPlain = try c.decodeIfPresent(String.self, forKey: .lyricsPlain)
+        lyricsOffsetMs = try c.decodeIfPresent(Int64.self, forKey: .lyricsOffsetMs) ?? 0
+        lyricsAt = try c.decodeIfPresent(Int64.self, forKey: .lyricsAt) ?? 0
+        plays = try c.decodeIfPresent(Int.self, forKey: .plays) ?? 0
+    }
+}
+
+struct WirePlaylist: Codable, Equatable {
+    var id: String
+    var name: String
+    var keys: [String]
+    var createdAt: Int64 = 0
+    var updatedAt: Int64 = 0
+    var deletedAt: Int64?
+}
+
+struct Manifest: Decodable { var name: String?; var tracks: [WireTrack]; var playlists: [WirePlaylist] }
+struct MergeResult: Decodable { var tracks: [WireMeta]; var playlists: [WirePlaylist] }
+
+/// A download running on the computer.
+struct RemoteJob: Decodable, Identifiable, Equatable {
+    var id: String
+    var url: String?
+    var label: String?
+    var state: String
+    var status: String?
+    var progress: Double?
+    var error: String?
+    var saved: Int?
+    var createdAt: Int64?
+    var isActive: Bool { state == "queued" || state == "running" }
+}
+
+/// A search hit found by the computer (YouTube / SoundCloud).
+struct SearchHit: Decodable, Identifiable, Equatable {
+    var id: String
+    var key: String?
+    var title: String
+    var artist: String?
+    var durationSec: Int?
+    var url: String
+    var thumbnail: String?
+    var source: String?
+}

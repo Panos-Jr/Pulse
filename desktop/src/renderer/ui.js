@@ -262,7 +262,7 @@ export function DownloadsView() {
       return html`<div class="dl" key=${d.id}>
         <div class="art" style=${`background:${d.state === 'failed' ? '#ff6b7a22' : d.state === 'done' ? '#6be3a122' : ''}`}><${Icon} n=${d.state === 'failed' ? 'error' : d.state === 'done' ? 'check' : 'download'} style=${`color:${d.state === 'failed' ? 'var(--danger)' : d.state === 'done' ? 'var(--ok)' : 'var(--accent)'}`} /></div>
         <div class="info">
-          <div class="ellipsis" style="font-weight:600">${d.playlistName || d.label || d.url.replace(/^https?:\/\/(www\.)?/, '')}</div>
+          <div class="ellipsis" style="font-weight:600">${d.playlistName || d.label || d.url.replace(/^https?:\/\/(www\.)?/, '')}${d.from ? html` <span class="dim" style="font-weight:400;font-size:12px">· from ${d.from}</span>` : ''}</div>
           <div class="ellipsis" style=${`font-size:13px;color:${d.state === 'failed' ? 'var(--danger)' : 'var(--dim)'}`}>${d.error || d.status}</div>
           ${(running || d.state === 'queued') && html`<div class=${`bar ${indet || d.state === 'queued' ? 'indet' : ''}`}><i style=${`width:${Math.max(2, d.progress)}%`} /></div>`}
         </div>

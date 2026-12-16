@@ -29,14 +29,14 @@ class Downloader extends EventEmitter {
   changed() { this.emit('jobs', this.publicJobs()); }
 
   /** text can be a pasted message; the first URL in it is used. Search hits pass {url, title}. */
-  add(text, { label } = {}) {
+  add(text, { label, from } = {}) {
     const url = (URL_RE.exec(text || '') || [])[0]?.replace(/[)\].,'"]+$/, '');
     if (!url) return { ok: false, error: "That doesn't look like a link" };
     if (this.jobs.some((j) => j.url === url && ['queued', 'running'].includes(j.state))) return { ok: true, duplicate: true };
     const job = {
       id: `dl_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, url, label: label || null,
       state: 'queued', status: 'Waiting', progress: -1, item: 0, total: 1, saved: 0, already: 0, error: null,
-      playlistId: null, createdAt: Date.now(), newIds: [],
+      playlistId: null, createdAt: Date.now(), newIds: [], from: from || null,
     };
     this.jobs.unshift(job);
     this.changed();

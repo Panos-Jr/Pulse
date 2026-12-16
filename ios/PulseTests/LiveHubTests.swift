@@ -1,0 +1,77 @@
+import XCTest
+@testable import Pulse
+
+/// The real iOS sync code (SyncEngine + IOSSyncLocal + SyncAPI) against the desktop's actual Node hub.
+/// CI starts `node desktop/scripts/sync-test-server.js` and passes TEST_RUNNER_PULSE_SYNC="port:code".
+@MainActor
+final class LiveHubTests: XCTestCase {
+    func testFullSyncBothWaysAndRemoteDownloads() async throws {
+        guard let env = ProcessInfo.processInfo.environment["PULSE_SYNC"] else {
+            throw XCTSkip("set TEST_RUNNER_PULSE_SYNC=port:code to run against a live desktop hub")
+        }
+        let parts = env.split(separator: ":").map(String.init)
+        let port = Int(parts[0])!, code = parts[1]
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("hub-\(UUID().uuidString)")
+        let lib = Library(root: root)
+        let local = IOSSyncLocal(library: lib)
+
+        // a song that only the phone has, liked, in a phone-only playlist
+        let name = "Phone Artist - Phone Song.wav"
+        try Demo.wav(freq: 300, seconds: 2).write(to: lib.musicDir.appendingPathComponent(name))
+        XCTAssertTrue(await Importer(library: lib).add(existing: name))
+        let mineId = try XCTUnwrap(lib.tracks.first?.id)
+        lib.toggleLike(mineId)
+        let pl = lib.createPlaylist("On The Go", ids: [mineId])
+
+        // pairing: wrong code refused, unauthenticated requests refused
+        let pub = SyncAPI(host: "127.0.0.1", port: port, token: nil)
+        let hello = try await pub.hello()
+        XCTAssertTrue(hello.name.hasPrefix("Pulse on"))
+        XCTAssertEqual(Set(hello.features ?? []), ["download", "search"])
+        do { _ = try await pub.pair(code: code == "000000" ? "111111" : "000000", device: "x"); XCTFail("wrong code accepted") }
+        catch let e as SyncError { XCTAssertEqual(e.status, 403) }
+        let (token, computer) = try await pub.pair(code: code, device: "Test iPhone")
+        do { _ = try await pub.manifest(); XCTFail("unauthenticated manifest") } catch let e as SyncError { XCTAssertEqual(e.status, 401) }
+        let api = SyncAPI(host: "127.0.0.1", port: port, token: token)
+
+        // first sync: 2 songs in, 1 out
+        let r1 = try await SyncEngine(api: api, local: local).run()
+        print("sync 1 with \(computer): \(r1.summary)")
+        XCTAssertEqual(r1.received, 2); XCTAssertEqual(r1.sent, 1); XCTAssertEqual(r1.failed, 0)
+        let desk = try XCTUnwrap(lib.track("Youtube_desk1"))
+        XCTAssertEqual(desk.origin, .synced)
+        XCTAssertGreaterThan((try FileManager.default.attributesOfItem(atPath: lib.url(of: desk).path)[.size] as? Int) ?? 0, 1000)
+        XCTAssertEqual(desk.lyricsSynced, "[00:01.00]from the desktop")
+        XCTAssertTrue(desk.liked)
+        XCTAssertEqual(Set(lib.livePlaylists.map(\.name)), ["Desk Mix", "On The Go"])
+        XCTAssertEqual(lib.livePlaylists.first { $0.name == "Desk Mix" }?.trackIds.first, "Youtube_desk1")
+
+        let myKey = try XCTUnwrap(lib.track(mineId)?.syncKey)
+        let m = try await api.manifest()
+        XCTAssertEqual(m.tracks.count, 3)
+        let up = try XCTUnwrap(m.tracks.first { $0.key == myKey })
+        XCTAssertEqual(up.title, "Phone Song"); XCTAssertTrue(up.liked, "phone like reached the computer")
+        XCTAssertEqual(m.playlists.first { $0.name == "On The Go" }?.keys, [myKey])
+
+        // second sync: nothing to move
+        let r2 = try await SyncEngine(api: api, local: local).run()
+        XCTAssertEqual(r2.received, 0); XCTAssertEqual(r2.sent, 0)
+
+        // phone edits (unlike, delete playlist) reach the computer
+        lib.toggleLike("Youtube_desk1")
+        lib.deletePlaylist(pl.id)
+        _ = try await SyncEngine(api: api, local: local).run()
+        let m3 = try await api.manifest()
+        XCTAssertEqual(m3.tracks.first { $0.key == "Youtube_desk1" }?.liked, false)
+        XCTAssertNotNil(m3.playlists.first { $0.id == pl.id }?.deletedAt)
+
+        // remote downloads & search run on the computer
+        let q = try await api.requestDownload("https://example.com/song", label: "Test Song")
+        XCTAssertTrue(q.ok)
+        do { _ = try await api.requestDownload("not a link"); XCTFail("bad link accepted") } catch let e as SyncError { XCTAssertEqual(e.status, 400) }
+        let jobs = try await api.jobs()
+        XCTAssertEqual(jobs.first?.state, "done")
+        let hits = try await api.search("hello", source: "youtube")
+        XCTAssertEqual(hits.first?.title, "hello (result)")
+    }
+}

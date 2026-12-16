@@ -306,7 +306,10 @@ app.whenReady().then(() => {
   lyrics = new Lyrics(store);
   importer = new Importer(store, artDir);
   downloader = new Downloader({ store, engine, lyrics, artDir });
-  sync = new SyncServer({ store, artDir, tmpDir: path.join(userData, 'incoming'), version: app.getVersion() });
+  sync = new SyncServer({
+    store, artDir, tmpDir: path.join(userData, 'incoming'), version: app.getVersion(),
+    remote: { add: (t, o) => downloader.add(t, o), jobs: () => downloader.publicJobs(), search: (q, s) => search(engine, q, s) },
+  });
   sync.on('status', (s) => send('sync:status', s));
   sync.on('paired', (name) => send('toast', { text: `Paired with ${name}`, kind: 'ok' }));
   sync.on('synced', (r) => send('toast', { text: `Synced with ${r.device}`, kind: 'ok' }));

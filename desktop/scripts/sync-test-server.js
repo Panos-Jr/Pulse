@@ -11,8 +11,14 @@ const music = path.join(dir, 'music'); const art = path.join(dir, 'art');
 fs.mkdirSync(music, { recursive: true }); fs.mkdirSync(art, { recursive: true });
 const store = new Store(path.join(dir, 'library.json'));
 store.setSettings({ musicDir: music });
-const src = process.argv[2];   // a folder with a few audio files
-const files = fs.readdirSync(src).filter((f) => /\.(mp3|m4a)$/.test(f)).slice(0, 2);
+// A folder with a few audio files; without one (CI), two stand-in files are generated (the hub only moves bytes).
+let src = process.argv[2];
+if (!src) {
+  src = path.join(dir, 'seed'); fs.mkdirSync(src);
+  fs.writeFileSync(path.join(src, 'a.m4a'), require('node:crypto').randomBytes(600 * 1024));
+  fs.writeFileSync(path.join(src, 'b.m4a'), require('node:crypto').randomBytes(90 * 1024));
+}
+const files = fs.readdirSync(src).filter((f) => /\.(mp3|m4a)$/.test(f)).sort().slice(0, 2);
 files.forEach((f, i) => {
   const dest = path.join(music, f); fs.copyFileSync(path.join(src, f), dest);
   if (i === 0) store.upsert({ id: 'Youtube_desk1', origin: 'download', path: dest, title: 'Desk Song', artist: 'Desk Artist', durationMs: 40000,
@@ -21,7 +27,13 @@ files.forEach((f, i) => {
 });
 store.createPlaylist('Desk Mix', ['Youtube_desk1', 'Local_desk2']);
 store.flush();
-const sync = new SyncServer({ store, artDir: art, tmpDir: path.join(dir, 'tmp') });
+// Stand-in downloader so phone apps can test remote download / search against this hub
+const remote = {
+  add: (t) => (/^https?:/.test(t) ? { ok: true, id: 'dl_test' } : { ok: false, error: "That doesn't look like a link" }),
+  jobs: () => [{ id: 'dl_test', url: 'https://example.com/song', label: 'Test Song', state: 'done', status: '1 saved', progress: 100, error: null, saved: 1, createdAt: Date.now() }],
+  search: async (q, source) => [{ id: 'x1', key: 'Youtube_x1', title: `${q} (result)`, artist: 'Someone', durationSec: 200, url: 'https://www.youtube.com/watch?v=x1', thumbnail: null, source }],
+};
+const sync = new SyncServer({ store, artDir: art, tmpDir: path.join(dir, 'tmp'), remote });
 sync.start(+process.env.PORT || 47850).then((s) => {
   const p = sync.startPairing();
   console.log(JSON.stringify({ port: s.port, code: p.code, dir }));
