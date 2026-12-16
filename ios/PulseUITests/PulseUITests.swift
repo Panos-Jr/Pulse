@@ -39,16 +39,31 @@ final class PulseUITests: XCTestCase {
         XCTAssertEqual(title.label, "Neon Skyline")
         sleep(2)
         shot("ios-now-playing")
+        assertOnScreen(["np.close", "np.playpause", "np.like", "np.lyrics"])
 
         app.buttons["np.lyrics"].tap()
         XCTAssertTrue(app.staticTexts["City lights are humming low"].waitForExistence(timeout: 5), "synced lyrics show")
         sleep(3)
         shot("ios-lyrics")
 
-        app.buttons["Next"].firstMatch.tap()
+        app.buttons["Next"].firstMatch.tap()   // song 2 has wide art
+        sleep(1)
+        assertOnScreen(["np.close", "np.playpause", "np.like", "np.lyrics"])
+        shot("ios-now-playing-wide-art")
         XCTAssertTrue(app.staticTexts["np.title"].label != "Neon Skyline")
         app.buttons["np.close"].tap()
         XCTAssertTrue(mini.waitForExistence(timeout: 5))
+    }
+
+    /// Every control must be inside the screen and tappable (big cover art once pushed them off the edges).
+    private func assertOnScreen(_ ids: [String], file: StaticString = #filePath, line: UInt = #line) {
+        let screen = app.windows.firstMatch.frame
+        for id in ids {
+            let e = app.buttons[id]
+            XCTAssertTrue(e.waitForExistence(timeout: 3), "\(id) exists", file: file, line: line)
+            XCTAssertTrue(screen.contains(e.frame), "\(id) at \(e.frame) is outside the screen \(screen)", file: file, line: line)
+            XCTAssertTrue(e.isHittable, "\(id) is hittable", file: file, line: line)
+        }
     }
 
     func testTabsAndPairingScreen() {

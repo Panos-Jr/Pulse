@@ -17,6 +17,7 @@ struct SyncProgress: Equatable { var phase: String; var done = 0; var total = 0 
 
 struct SyncResult: Equatable {
     var received: Int, sent: Int, playlists: Int, failed: Int, computer: String
+    var addresses: [RemoteAddress] = []
     var summary: String {
         var s = received == 0 && sent == 0 ? "Everything was already in sync"
             : [received > 0 ? "\(received) song\(received == 1 ? "" : "s") received" : nil, sent > 0 ? "\(sent) sent" : nil].compactMap { $0 }.joined(separator: ", ")
@@ -76,7 +77,7 @@ struct SyncEngine {
         local.applyMeta(merged.tracks)
         local.applyPlaylists(merged.playlists)
         return SyncResult(received: got, sent: sent, playlists: merged.playlists.filter { $0.deletedAt == nil }.count,
-                          failed: failed, computer: remote.name ?? "your computer")
+                          failed: failed, computer: remote.name ?? "your computer", addresses: remote.addresses ?? [])
     }
 }
 

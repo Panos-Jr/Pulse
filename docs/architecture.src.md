@@ -261,6 +261,27 @@ sequenceDiagram
 
 **Engine** (⟦A/sync/SyncEngine.kt:run⟧) is plain Kotlin behind a `SyncLocal` interface. The Android implementation is ⟦A/sync/AndroidSyncLocal.kt:AndroidSyncLocal⟧, and tests use an in-memory fake, which is how it was tested against the real Node hub.
 
+### Reaching the computer from anywhere (alternative addresses)
+
+A pairing is tied to the computer, not to one IP. Phones keep a list of addresses: the one they paired on, the ones the computer reports in each manifest (labelled `lan`, `tailscale` or `other` by ⟦D/main/sync.js:addressKind⟧), and any you type in. Before each sync they try them all at once (⟦I/Sync/SyncManager.swift:connect⟧, ⟦A/sync/SyncConnect.kt:find⟧) and use the first that answers.
+
+The pairing code protected the first meeting; for new addresses the protection is a challenge–response, so typing an address needs no code. A phone must never send its bearer token to a machine that merely *says* it's your computer (same name, same port: easy to fake), so:
+
+```mermaid
+sequenceDiagram
+  participant P as Phone
+  participant X as Any address
+  P->>X: POST /api/verify {id: sha256(sha256(token))[:32], nonce}
+  Note over X: finds the device whose stored sha256(token) gives that id
+  X-->>P: {name, proof: HMAC(sha256(token), "pulse-verify:"+nonce)}
+  Note over P: recomputes the proof; only on a match is the token used here
+  P->>X: GET /api/manifest (Authorization: Bearer token)
+```
+
+The id reveals nothing usable (it's a hash of a hash), the nonce is fresh each time so proofs can't be replayed, and only a hub that stored this phone's sha256(token) at pairing can compute the HMAC (⟦D/main/sync.js:verify⟧, ⟦D/main/sync.js:verifyProof⟧; phone side ⟦I/Sync/SyncRules.swift:verifyProof⟧, ⟦A/sync/SyncRules.kt:verifyProof⟧, all pinned to one test vector). A hub from Pulse 1.1.0 has no `/verify`; phones then fall back to the plain old check, but only for the exact address they paired on.
+
+With Tailscale on both devices, the computer's `100.x` address is learned at the first sync at home, and later syncs, downloads and searches work on mobile data with nothing to set up.
+
 ## Testing & CI
 
 | Test | What it proves |

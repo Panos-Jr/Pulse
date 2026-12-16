@@ -49,10 +49,13 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     val paired = MutableStateFlow(prefs.paired)
     val last = MutableStateFlow(prefs.lastSync to prefs.lastResult)
     val auto = MutableStateFlow(prefs.autoSync)
+    val extra = MutableStateFlow(prefs.extra)
+    /** Status line for the Addresses section. */
+    val addrStatus = MutableStateFlow<String?>(null)
 
     val work = WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(SyncWorker.UNIQUE).map { list ->
         val w = list.firstOrNull { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
-        if (list.any { it.state.isFinished }) { last.value = prefs.lastSync to prefs.lastResult; paired.value = prefs.paired }
+        if (list.any { it.state.isFinished }) { last.value = prefs.lastSync to prefs.lastResult; paired.value = prefs.paired; extra.value = prefs.extra }
         if (w == null) SyncUi() else SyncUi(
             true, w.progress.getString(SyncWorker.KEY_PHASE) ?: if (w.state == WorkInfo.State.ENQUEUED) "Waiting for Wi-Fi…" else "Starting…",
             w.progress.getInt(SyncWorker.KEY_DONE, 0), w.progress.getInt(SyncWorker.KEY_TOTAL, 0),
@@ -75,7 +78,21 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: SyncError) { e.message } catch (e: Exception) { "Couldn't reach $host:$port. Same Wi-Fi? Is sync turned on in Pulse on the computer?" }
     }
     fun syncNow() = SyncWorker.enqueue(getApplication())
-    fun unpair() { prefs.forget(); paired.value = null; last.value = 0L to null }
+    fun unpair() { prefs.forget(); paired.value = null; last.value = 0L to null; extra.value = emptyList() }
+
+    /** Adds an address (Tailscale IP or name, a new IP…) and checks it right away. No pairing code: the computer must prove itself. */
+    fun addAddress(raw: String): Boolean {
+        val p = prefs.paired ?: return false
+        val e = Endpoint.parse(raw, p.port) ?: return false
+        prefs.addAddress(e); extra.value = prefs.extra
+        addrStatus.value = "Checking ${e.id}…"
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { SyncApi(e.host, e.port).verify(p.token) }.isSuccess }
+            addrStatus.value = if (ok) "${e.id} works: it's ${p.name}" else "Saved. ${e.id} didn't answer right now; Pulse will try it at each sync"
+        }
+        return true
+    }
+    fun removeAddress(e: Endpoint) { prefs.removeAddress(e); extra.value = prefs.extra }
     fun setAuto(v: Boolean) { prefs.autoSync = v; auto.value = v }
 }
 
@@ -89,6 +106,10 @@ fun SyncScreen(padding: PaddingValues, onBack: () -> Unit) {
     val auto by vm.auto.collectAsStateWithLifecycle()
     var pairing by remember { mutableStateOf<Computer?>(null) }
     var manual by remember { mutableStateOf(false) }
+    var addingAddress by remember { mutableStateOf(false) }
+    val extra by vm.extra.collectAsStateWithLifecycle()
+    val addrStatus by vm.addrStatus.collectAsStateWithLifecycle()
+    if (addingAddress) AddressDialog(onDismiss = { addingAddress = false }) { raw -> if (vm.addAddress(raw)) { addingAddress = false; true } else false }
     LaunchedEffect(paired) { if (paired == null) vm.startDiscovery() }
 
     pairing?.let { c -> CodeDialog(vm, c, onDismiss = { pairing = null }) }
@@ -139,6 +160,27 @@ fun SyncScreen(padding: PaddingValues, onBack: () -> Unit) {
                     }
                     Switch(checked = auto, onCheckedChange = vm::setAuto)
                 }
+                Spacer(Modifier.height(8.dp))
+                Text("ADDRESSES", style = MaterialTheme.typography.labelMedium, color = TextDim)
+                Spacer(Modifier.height(4.dp))
+                val all = listOf(Endpoint(p.host, p.port)) + extra
+                all.forEachIndexed { i, e ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (e.kind == "tailscale") Icons.Rounded.Public else Icons.Rounded.Wifi, null, tint = if (i == 0) Accent else TextDim)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(e.id, style = MaterialTheme.typography.bodyLarge)
+                            val note = listOfNotNull(if (i == 0) "Last used" else null, e.label.ifBlank { null }).joinToString(" · ")
+                            if (note.isNotEmpty()) Text(note, color = TextDim, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (i > 0) IconButton(onClick = { vm.removeAddress(e) }) { Icon(Icons.Rounded.Close, "Remove ${e.id}", tint = TextDim) }
+                    }
+                }
+                addrStatus?.let { Text(it, color = TextDim, style = MaterialTheme.typography.bodySmall) }
+                TextButton(onClick = { addingAddress = true }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("Add address") }
+                Text("Pulse tries all of these and uses whichever answers. The computer has to prove it's the one you paired with before this phone talks to it, so adding an address needs no new code. With Tailscale on both, sync works away from home.",
+                    color = TextDim, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
                 TextButton(onClick = vm::unpair) { Text("Unpair this computer", color = MaterialTheme.colorScheme.error) }
             } else {
                 Text("1. On your computer, open Pulse → Settings → Phone sync and click “Pair a phone”.", style = MaterialTheme.typography.bodyMedium)
@@ -193,6 +235,27 @@ private fun CodeDialog(vm: SyncViewModel, c: Computer, onDismiss: () -> Unit) {
             }) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Pair") }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun AddressDialog(onDismiss: () -> Unit, onAdd: (String) -> Boolean) {
+    var text by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add an address") },
+        text = {
+            Column {
+                Text("Your computer's Tailscale IP or name, or any other address it can be reached on. Its current port is used unless you add :port.", color = TextDim)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(value = text, onValueChange = { text = it; bad = false }, singleLine = true, isError = bad,
+                    placeholder = { Text("100.101.2.3") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    supportingText = { if (bad) Text("That doesn't look like an address") })
+            }
+        },
+        confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { bad = !onAdd(text) }) { Text("Add") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

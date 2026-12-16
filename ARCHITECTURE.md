@@ -58,7 +58,7 @@ The apps share no code (the iPhone app adds Swift versions of LRC parsing, sync 
 | LRC parsing | [`parseLrc`](desktop/src/renderer/lrc.js#L3) | [`parse`](android/app/src/main/java/dev/pulse/player/lyrics/LrcParser.kt#L9) | same cases both sides |
 | yt-dlp output lines | [`parseDownload`](desktop/src/main/parse.js#L40) | [`parseDownload`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L32) | real captured lines |
 | Spotify page parsing | [`parseSpotify`](desktop/src/main/parse.js#L93) | [`parseSpotify`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L86) | same saved page `spotify_track.html` |
-| Sync content key | [`contentKey`](desktop/src/main/syncCore.js#L9) | [`contentKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L10) | `small.bin`/`large.bin` → `C_27814271…`, `C_9f2ea2f6…` (also [`contentKey`](ios/Pulse/Sync/SyncRules.swift#L9) on iPhone) |
+| Sync content key | [`contentKey`](desktop/src/main/syncCore.js#L9) | [`contentKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L12) | `small.bin`/`large.bin` → `C_27814271…`, `C_9f2ea2f6…` (also [`contentKey`](ios/Pulse/Sync/SyncRules.swift#L9) on iPhone) |
 
 **Title cleanup:** brackets containing *official, video, audio, lyrics, visualiser, hd, hq, 4k, mv* or *free download* (whole words only, so "Audiomachine" survives) are dropped. The string is then split on the **first dash outside brackets** ([`dashOutsideBrackets`](desktop/src/main/parse.js#L29)), so `Beat [Happy - Travel]` isn't misread as an artist. With no dash, the uploader becomes the artist, minus `- Topic` or `VEVO`.
 
@@ -179,7 +179,7 @@ flowchart TB
 - **Song table:** virtualised. Only the visible rows plus 8 above and below are rendered, at a fixed 54 px row height ([`TrackTable`](desktop/src/renderer/ui.js#L91)), so it stays smooth with tens of thousands of songs. Selection works like a file explorer, and dragging sends `application/x-pulse-tracks`.
 - **Windows:** frameless with custom controls, except macOS (traffic lights). The overlay is transparent and always on top at `screen-saver` level, visible on full-screen spaces. Locking it calls `setIgnoreMouseEvents(true, {forward: true})` ([`applyOverlayLock`](desktop/src/main/main.js#L134)).
 - **Accent colour:** the cover is drawn at 24×24 and pixels are bucketed into 18 hues. The bucket that's both popular and saturated wins, pinned to 72 % lightness ([`applyAccent`](desktop/src/renderer/core.js#L151)).
-- **Input:** global keys ([`App`](desktop/src/renderer/app.js#L8) and the listeners after it), Ctrl+V anywhere for links, drag and drop of files, folders or links, and a command palette ([`Palette`](desktop/src/renderer/ui.js#L562)). Global hotkeys are registered in the main process.
+- **Input:** global keys ([`App`](desktop/src/renderer/app.js#L8) and the listeners after it), Ctrl+V anywhere for links, drag and drop of files, folders or links, and a command palette ([`Palette`](desktop/src/renderer/ui.js#L563)). Global hotkeys are registered in the main process.
 
 **Packaging:** electron-builder. `scripts/fetch-ytdlp.js` drops each platform's yt-dlp into `vendor/<os>`, which ships as `resources/bin`. On first run it's copied to the app's data folder so it can self-update without admin rights ([`_install`](desktop/src/main/engine.js#L27)).
 
@@ -211,12 +211,12 @@ sequenceDiagram
   I->>H: normal sync (manifest → GET /api/file/:key …)
 ```
 
-- **Hub side:** [`remoteDownload`](desktop/src/main/sync.js#L243), [`remoteJobs`](desktop/src/main/sync.js#L249) and [`remoteSearch`](desktop/src/main/sync.js#L257) call a small `remote` interface that `main.js` wires to the real downloader. `GET /api/hello` advertises `features: ["download","search"]`, so older hubs are detected and the phone asks you to update Pulse on the computer. Jobs started from a phone show "from <device>" in the desktop's Downloads view.
+- **Hub side:** [`remoteDownload`](desktop/src/main/sync.js#L272), [`remoteJobs`](desktop/src/main/sync.js#L278) and [`remoteSearch`](desktop/src/main/sync.js#L286) call a small `remote` interface that `main.js` wires to the real downloader. `GET /api/hello` advertises `features: ["download","search"]`, so older hubs are detected and the phone asks you to update Pulse on the computer. Jobs started from a phone show "from <device>" in the desktop's Downloads view.
 - **State:** [`AppModel`](ios/Pulse/PulseApp.swift#L5) owns everything; the classes are `@Observable` so SwiftUI redraws only what read a changed property. The playback position is a separate [`PlaybackClock`](ios/Pulse/Core/Player.swift#L8), so the 10-per-second updates redraw just the progress bars and lyrics.
 - **Library:** [`Library`](ios/Pulse/Core/Library.swift#L7) keeps songs and playlists in one JSON file (debounced atomic writes), audio in `Documents/Pulse` (visible in the Files app thanks to `UIFileSharingEnabled`), and art in Application Support. Files you drop into that folder are picked up by [`scanFolder`](ios/Pulse/Core/Importer.swift#L51) when the app comes to the foreground; tags and artwork come from AVFoundation ([`add`](ios/Pulse/Core/Importer.swift#L66)), and a same-named `.lrc` becomes lyrics.
 - **Playback:** [`Player`](ios/Pulse/Core/Player.swift#L12) wraps `AVPlayer` with the background-audio mode, a queue with shuffle and repeat, headphone-unplug pause, interruption handling (calls, Siri), and lock-screen / Control Center controls via `MPRemoteCommandCenter` and [`updateNowPlaying`](ios/Pulse/Core/Player.swift#L148).
 - **Lyrics:** [`Lrc`](ios/Pulse/Core/Lyrics.swift#L6) is the same parser as the other apps; [`LrcLib`](ios/Pulse/Core/Lyrics.swift#L43) uses the same lookup order (exact, then search within ±8 s), and failures throw so a network blip never marks a song as having no lyrics. Batches run three at a time with a retry pass ([`fetchMissing`](ios/Pulse/Core/Lyrics.swift#L103)).
-- **Sync:** [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L32) is a straight port of the Kotlin engine behind the same `SyncLocal` seam; [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L85) hashes files off the main thread once and caches the key. [`Discovery`](ios/Pulse/Sync/Discovery.swift#L6) browses Bonjour with `NWBrowser` and resolves a service to IPv4 by opening a throwaway connection ([`resolve`](ios/Pulse/Sync/Discovery.swift#L39)). The token lives in the Keychain ([`Keychain`](ios/Pulse/Sync/Keychain.swift#L5)). [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L140) watches the computer's downloads and starts a sync when one finishes.
+- **Sync:** [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L33) is a straight port of the Kotlin engine behind the same `SyncLocal` seam; [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L86) hashes files off the main thread once and caches the key. [`Discovery`](ios/Pulse/Sync/Discovery.swift#L6) browses Bonjour with `NWBrowser` and resolves a service to IPv4 by opening a throwaway connection ([`resolve`](ios/Pulse/Sync/Discovery.swift#L39)). The token lives in the Keychain ([`Keychain`](ios/Pulse/Sync/Keychain.swift#L5)). [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L226) watches the computer's downloads and starts a sync when one finishes.
 - **Permissions:** `NSLocalNetworkUsageDescription` + `NSBonjourServices` for discovery, and ATS allows plain HTTP to local addresses for the hub.
 - **Distribution:** CI builds an unsigned `Pulse-iOS.ipa` (`CODE_SIGNING_ALLOWED=NO`, `Payload/Pulse.app` zipped). [Sideloadly](https://sideloadly.io/index.html) signs it with your Apple ID when installing; free accounts need a re-sign every 7 days.
 
@@ -255,11 +255,32 @@ sequenceDiagram
 | Playlists | The newer of `updatedAt` or `deletedAt` wins. Deletions are tombstones, so they travel; a later rename revives a deleted playlist |
 | Songs | Union. **Deletions never sync** |
 
-**Pairing and security:** a 6-digit code (`crypto.randomInt`), valid for 5 minutes with 8 attempts. Pairing returns a 256-bit token; the hub stores only its SHA-256 ([`pair`](desktop/src/main/sync.js#L129), [`device`](desktop/src/main/sync.js#L92)). Traffic is plain HTTP on the LAN; Android enables cleartext in `network_security_config.xml`. That's fine for a home network; TLS with a pinned self-signed certificate is the upgrade path.
+**Pairing and security:** a 6-digit code (`crypto.randomInt`), valid for 5 minutes with 8 attempts. Pairing returns a 256-bit token; the hub stores only its SHA-256 ([`pair`](desktop/src/main/sync.js#L158), [`device`](desktop/src/main/sync.js#L106)). Traffic is plain HTTP on the LAN; Android enables cleartext in `network_security_config.xml`. That's fine for a home network; TLS with a pinned self-signed certificate is the upgrade path.
 
 **Discovery:** the desktop publishes with `bonjour-service`, and the phone browses with `NsdManager`, resolving one service at a time because older Android allows only one resolve in flight ([`next`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L42)). If a paired computer's IP changes, [`findOnce`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L61) finds it again by name before the sync starts.
 
 **Engine** ([`run`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L39)) is plain Kotlin behind a `SyncLocal` interface. The Android implementation is [`AndroidSyncLocal`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L20), and tests use an in-memory fake, which is how it was tested against the real Node hub.
+
+### Reaching the computer from anywhere (alternative addresses)
+
+A pairing is tied to the computer, not to one IP. Phones keep a list of addresses: the one they paired on, the ones the computer reports in each manifest (labelled `lan`, `tailscale` or `other` by [`addressKind`](desktop/src/main/sync.js#L20)), and any you type in. Before each sync they try them all at once ([`connect`](ios/Pulse/Sync/SyncManager.swift#L134), [`find`](android/app/src/main/java/dev/pulse/player/sync/SyncConnect.kt#L14)) and use the first that answers.
+
+The pairing code protected the first meeting; for new addresses the protection is a challenge–response, so typing an address needs no code. A phone must never send its bearer token to a machine that merely *says* it's your computer (same name, same port: easy to fake), so:
+
+```mermaid
+sequenceDiagram
+  participant P as Phone
+  participant X as Any address
+  P->>X: POST /api/verify {id: sha256(sha256(token))[:32], nonce}
+  Note over X: finds the device whose stored sha256(token) gives that id
+  X-->>P: {name, proof: HMAC(sha256(token), "pulse-verify:"+nonce)}
+  Note over P: recomputes the proof; only on a match is the token used here
+  P->>X: GET /api/manifest (Authorization: Bearer token)
+```
+
+The id reveals nothing usable (it's a hash of a hash), the nonce is fresh each time so proofs can't be replayed, and only a hub that stored this phone's sha256(token) at pairing can compute the HMAC ([`verify`](desktop/src/main/sync.js#L150), [`verifyProof`](desktop/src/main/sync.js#L18); phone side [`verifyProof`](ios/Pulse/Sync/SyncRules.swift#L36), [`verifyProof`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L28), all pinned to one test vector). A hub from Pulse 1.1.0 has no `/verify`; phones then fall back to the plain old check, but only for the exact address they paired on.
+
+With Tailscale on both devices, the computer's `100.x` address is learned at the first sync at home, and later syncs, downloads and searches work on mobile data with nothing to set up.
 
 ## Testing & CI
 
@@ -455,36 +476,41 @@ Every function and class, by file. Click a name to jump to its line.
 | Name | | What it does |
 |---|---|---|
 | [`sha256`](desktop/src/main/sync.js#L15) |  | Hex SHA-256 (device tokens are stored hashed). |
-| [`SyncServer`](desktop/src/main/sync.js#L18) | class | The Wi-Fi sync hub: HTTP server, mDNS advertisement, pairing, file transfer and metadata merge. |
-| [`name`](desktop/src/main/sync.js#L27) |  | "Pulse on <hostname>" — the name phones see. |
-| [`addresses`](desktop/src/main/sync.js#L28) |  | This computer's LAN IPv4 addresses (shown in Settings). |
-| [`status`](desktop/src/main/sync.js#L31) |  | Running state, port, addresses, active pairing code, paired devices, devices syncing right now. |
-| [`changed`](desktop/src/main/sync.js#L39) |  | Emits status to the UI. |
-| [`start`](desktop/src/main/sync.js#L41) |  | Listens on the first free port from 47800 and publishes `_pulse._tcp` over mDNS. |
-| [`_listen`](desktop/src/main/sync.js#L56) |  | Binds the HTTP server on 0.0.0.0. |
-| [`stop`](desktop/src/main/sync.js#L63) |  | Unpublishes mDNS and closes the server. |
-| [`startPairing`](desktop/src/main/sync.js#L70) |  | New random 6-digit code, valid 5 minutes, 8 attempts. |
-| [`forget`](desktop/src/main/sync.js#L75) |  | Removes a paired device (its token stops working). |
-| [`send`](desktop/src/main/sync.js#L81) |  | ── HTTP ───────────────────────────────────────────────── |
-| [`fail`](desktop/src/main/sync.js#L86) |  | JSON error response (or drops the socket mid-stream). |
-| [`json`](desktop/src/main/sync.js#L87) |  | Reads a JSON request body with a size limit. |
-| [`device`](desktop/src/main/sync.js#L92) |  | Authenticates `Authorization: Bearer <token>` against stored token hashes. |
-| [`handle`](desktop/src/main/sync.js#L99) |  | Router: hello and pair are public; manifest, file, art and merge need a paired device. |
-| [`pair`](desktop/src/main/sync.js#L129) |  | Checks the code and issues a 256-bit token (only its hash is kept). |
-| [`keyOf`](desktop/src/main/sync.js#L145) |  | ── Library as seen by the other device ───────────────── |
-| [`byKey`](desktop/src/main/sync.js#L153) |  | Map of sync key → track for every song whose file exists. |
-| [`wireTrack`](desktop/src/main/sync.js#L158) |  | A track in the shared wire format (meta + likes + lyrics + stamps). |
-| [`wirePlaylists`](desktop/src/main/sync.js#L166) |  | Playlists (track ids → sync keys) plus tombstones. |
-| [`manifest`](desktop/src/main/sync.js#L172) |  | Everything the phone needs to diff libraries. |
-| [`sendFile`](desktop/src/main/sync.js#L177) |  | Streams a song or its art to the phone. |
-| [`receiveFile`](desktop/src/main/sync.js#L186) |  | Streams an upload to a temp file, registers the track, then moves it into the music folder. |
-| [`receiveArt`](desktop/src/main/sync.js#L209) |  | Saves uploaded cover art for a known song. |
-| [`merge`](desktop/src/main/sync.js#L220) |  | The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */ |
-| [`remoteDownload`](desktop/src/main/sync.js#L243) |  | ── Remote downloads: the iPhone can't run yt-dlp, so it asks this computer to ── |
-| [`remoteJobs`](desktop/src/main/sync.js#L249) |  | GET /api/jobs: the computer's download queue (newest 50) in a compact form for phones. |
-| [`remoteSearch`](desktop/src/main/sync.js#L257) |  | POST /api/search: runs a YouTube/SoundCloud search with this computer's yt-dlp and returns the hits. |
-| [`applyPlaylists`](desktop/src/main/sync.js#L267) |  | Writes merged playlists back (creates, renames, reorders, deletes). |
-| [`unique`](desktop/src/main/sync.js#L286) |  | Non-clobbering file name. |
+| [`deviceIdFor`](desktop/src/main/sync.js#L17) |  | Non-secret id a phone derives from its token: first 32 hex of sha256(sha256(token)). */ |
+| [`verifyProof`](desktop/src/main/sync.js#L18) |  | HMAC-SHA256 of `pulse-verify:<nonce>` keyed by the stored sha256(token): the answer only the real hub can give. |
+| [`addressKind`](desktop/src/main/sync.js#L20) |  | 'tailscale' for 100.64.0.0/10 (Tailscale's CGNAT range), 'lan' for private ranges, else 'other'. */ |
+| [`SyncServer`](desktop/src/main/sync.js#L28) | class | The Wi-Fi sync hub: HTTP server, mDNS advertisement, pairing, file transfer and metadata merge. |
+| [`name`](desktop/src/main/sync.js#L37) |  | "Pulse on <hostname>" — the name phones see. |
+| [`addresses`](desktop/src/main/sync.js#L38) |  | This computer's LAN IPv4 addresses (shown in Settings). |
+| [`reachable`](desktop/src/main/sync.js#L42) |  | Every address a phone could reach this computer on, labelled (Tailscale/VPN addresses work away from home). */ |
+| [`status`](desktop/src/main/sync.js#L45) |  | Running state, port, addresses, active pairing code, paired devices, devices syncing right now. |
+| [`changed`](desktop/src/main/sync.js#L53) |  | Emits status to the UI. |
+| [`start`](desktop/src/main/sync.js#L55) |  | Listens on the first free port from 47800 and publishes `_pulse._tcp` over mDNS. |
+| [`_listen`](desktop/src/main/sync.js#L70) |  | Binds the HTTP server on 0.0.0.0. |
+| [`stop`](desktop/src/main/sync.js#L77) |  | Unpublishes mDNS and closes the server. |
+| [`startPairing`](desktop/src/main/sync.js#L84) |  | New random 6-digit code, valid 5 minutes, 8 attempts. |
+| [`forget`](desktop/src/main/sync.js#L89) |  | Removes a paired device (its token stops working). |
+| [`send`](desktop/src/main/sync.js#L95) |  | ── HTTP ───────────────────────────────────────────────── |
+| [`fail`](desktop/src/main/sync.js#L100) |  | JSON error response (or drops the socket mid-stream). |
+| [`json`](desktop/src/main/sync.js#L101) |  | Reads a JSON request body with a size limit. |
+| [`device`](desktop/src/main/sync.js#L106) |  | Authenticates `Authorization: Bearer <token>` against stored token hashes. |
+| [`handle`](desktop/src/main/sync.js#L113) |  | Router: hello and pair are public; manifest, file, art and merge need a paired device. |
+| [`verify`](desktop/src/main/sync.js#L150) |  | Proves this is the computer a phone paired with, without the phone revealing its token first. The phone sends a non-secret device id (derived from its token) and a random nonce; only the real hub, which stores sha256(token), can answer with HMAC(sha256(token), nonce). Lets a phone try any address (Tailscale, a new IP) safely, with no new pairing code. |
+| [`pair`](desktop/src/main/sync.js#L158) |  | Checks the code and issues a 256-bit token (only its hash is kept). |
+| [`keyOf`](desktop/src/main/sync.js#L174) |  | ── Library as seen by the other device ───────────────── |
+| [`byKey`](desktop/src/main/sync.js#L182) |  | Map of sync key → track for every song whose file exists. |
+| [`wireTrack`](desktop/src/main/sync.js#L187) |  | A track in the shared wire format (meta + likes + lyrics + stamps). |
+| [`wirePlaylists`](desktop/src/main/sync.js#L195) |  | Playlists (track ids → sync keys) plus tombstones. |
+| [`manifest`](desktop/src/main/sync.js#L201) |  | Everything the phone needs to diff libraries. |
+| [`sendFile`](desktop/src/main/sync.js#L206) |  | Streams a song or its art to the phone. |
+| [`receiveFile`](desktop/src/main/sync.js#L215) |  | Streams an upload to a temp file, registers the track, then moves it into the music folder. |
+| [`receiveArt`](desktop/src/main/sync.js#L238) |  | Saves uploaded cover art for a known song. |
+| [`merge`](desktop/src/main/sync.js#L249) |  | The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */ |
+| [`remoteDownload`](desktop/src/main/sync.js#L272) |  | ── Remote downloads: the iPhone can't run yt-dlp, so it asks this computer to ── |
+| [`remoteJobs`](desktop/src/main/sync.js#L278) |  | GET /api/jobs: the computer's download queue (newest 50) in a compact form for phones. |
+| [`remoteSearch`](desktop/src/main/sync.js#L286) |  | POST /api/search: runs a YouTube/SoundCloud search with this computer's yt-dlp and returns the hits. |
+| [`applyPlaylists`](desktop/src/main/sync.js#L296) |  | Writes merged playlists back (creates, renames, reorders, deletes). |
+| [`unique`](desktop/src/main/sync.js#L315) |  | Non-clobbering file name. |
 
 #### [`main/syncCore.js`](desktop/src/main/syncCore.js)
 
@@ -651,20 +677,20 @@ Every function and class, by file. Click a name to jump to its line.
 | [`update`](desktop/src/renderer/ui.js#L317) |  | Forces a download-engine update and shows the resulting version. |
 | [`SyncSection`](desktop/src/renderer/ui.js#L345) |  | ── Phone sync (Settings) ───────────────────────────────── |
 | [`ago`](desktop/src/renderer/ui.js#L349) |  | "synced 12 min ago" formatting for paired phones. |
-| [`PlayerBar`](desktop/src/renderer/ui.js#L367) |  | ── Player bar ──────────────────────────────────────────────── |
-| [`EqPopover`](desktop/src/renderer/ui.js#L405) |  | ── EQ / speed / sleep popover ──────────────────────────────── |
-| [`set`](desktop/src/renderer/ui.js#L407) |  | Applies an EQ change to the player and saves it. |
-| [`NowPlaying`](desktop/src/renderer/ui.js#L432) |  | ── Full-screen player with lyrics + visualizer ─────────────── |
-| [`draw`](desktop/src/renderer/ui.js#L447) |  | Visualizer frame: reads the analyser's spectrum and draws 96 rounded bars on a log-ish frequency spread. |
-| [`QueuePanel`](desktop/src/renderer/ui.js#L510) |  | ── Queue drawer ────────────────────────────────────────────── |
-| [`ContextMenu`](desktop/src/renderer/ui.js#L522) |  | ── Context menu ────────────────────────────────────────────── |
-| [`Dialog`](desktop/src/renderer/ui.js#L536) |  | ── Dialogs ─────────────────────────────────────────────────── |
-| [`done`](desktop/src/renderer/ui.js#L538) |  | Closes the dialog and resolves its promise. |
-| [`key`](desktop/src/renderer/ui.js#L543) |  | Escape closes the dialog. |
-| [`f`](desktop/src/renderer/ui.js#L550) |  | Binds one form field of the edit dialog. |
-| [`Palette`](desktop/src/renderer/ui.js#L562) |  | ── Command palette (Ctrl+K) ────────────────────────────────── |
-| [`run`](desktop/src/renderer/ui.js#L587) |  | Runs the highlighted palette item and closes the palette. |
-| [`Toasts`](desktop/src/renderer/ui.js#L599) |  | Renders the toast stack. |
+| [`PlayerBar`](desktop/src/renderer/ui.js#L368) |  | ── Player bar ──────────────────────────────────────────────── |
+| [`EqPopover`](desktop/src/renderer/ui.js#L406) |  | ── EQ / speed / sleep popover ──────────────────────────────── |
+| [`set`](desktop/src/renderer/ui.js#L408) |  | Applies an EQ change to the player and saves it. |
+| [`NowPlaying`](desktop/src/renderer/ui.js#L433) |  | ── Full-screen player with lyrics + visualizer ─────────────── |
+| [`draw`](desktop/src/renderer/ui.js#L448) |  | Visualizer frame: reads the analyser's spectrum and draws 96 rounded bars on a log-ish frequency spread. |
+| [`QueuePanel`](desktop/src/renderer/ui.js#L511) |  | ── Queue drawer ────────────────────────────────────────────── |
+| [`ContextMenu`](desktop/src/renderer/ui.js#L523) |  | ── Context menu ────────────────────────────────────────────── |
+| [`Dialog`](desktop/src/renderer/ui.js#L537) |  | ── Dialogs ─────────────────────────────────────────────────── |
+| [`done`](desktop/src/renderer/ui.js#L539) |  | Closes the dialog and resolves its promise. |
+| [`key`](desktop/src/renderer/ui.js#L544) |  | Escape closes the dialog. |
+| [`f`](desktop/src/renderer/ui.js#L551) |  | Binds one form field of the edit dialog. |
+| [`Palette`](desktop/src/renderer/ui.js#L563) |  | ── Command palette (Ctrl+K) ────────────────────────────────── |
+| [`run`](desktop/src/renderer/ui.js#L588) |  | Runs the highlighted palette item and closes the palette. |
+| [`Toasts`](desktop/src/renderer/ui.js#L600) |  | Renders the toast stack. |
 
 ### Android
 
@@ -980,13 +1006,21 @@ Every function and class, by file. Click a name to jump to its line.
 | [`json`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L33) |  | Reads a JSON response. |
 | [`postJson`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L34) |  | POSTs JSON and reads JSON. |
 | [`hello`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L41) |  | Checks that it's Pulse and returns the computer name. |
-| [`pair`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L47) |  | Returns (token, computer name). */ |
-| [`manifest`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L50) |  | The desktop library. |
-| [`download`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L52) |  | Streams a song to a file. |
-| [`downloadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L57) |  | Streams cover art to a file (false if none). |
-| [`upload`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L63) |  | Streams a song up with its metadata in the X-Pulse-Meta header (fixed-length, no buffering). |
-| [`uploadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L74) |  | Uploads cover art. |
-| [`merge`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L81) |  | Sends this phone's likes/lyrics/playlists; the hub keeps the newest of each and returns the result. */ |
+| [`verify`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L50) |  | Asks the computer to prove it holds this phone's pairing, without sending the token (see the hub's verify()). Returns the computer's name. Lets the phone try any address safely. |
+| [`pair`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L58) |  | Returns (token, computer name). */ |
+| [`manifest`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L61) |  | The desktop library. |
+| [`download`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L63) |  | Streams a song to a file. |
+| [`downloadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L68) |  | Streams cover art to a file (false if none). |
+| [`upload`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L74) |  | Streams a song up with its metadata in the X-Pulse-Meta header (fixed-length, no buffering). |
+| [`uploadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L85) |  | Uploads cover art. |
+| [`merge`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L92) |  | Sends this phone's likes/lyrics/playlists; the hub keeps the newest of each and returns the result. */ |
+
+#### [`sync/SyncConnect.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncConnect.kt)
+
+| Name | | What it does |
+|---|---|---|
+| [`SyncConnect`](android/app/src/main/java/dev/pulse/player/sync/SyncConnect.kt#L12) | class | Finds an address where the paired computer answers, trying them all at once (plain JVM: unit-tested against the real hub). Each address must prove it holds this phone's pairing before the token is sent there, so typed-in addresses (Tailscale, a new IP) need no new pairing code. |
+| [`find`](android/app/src/main/java/dev/pulse/player/sync/SyncConnect.kt#L14) |  | Returns the endpoint that answered and the computer's name, or null. `paired` is trusted for Pulse 1.1.0 hubs without /verify. */ |
 
 #### [`sync/SyncEngine.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt)
 
@@ -1011,11 +1045,15 @@ Every function and class, by file. Click a name to jump to its line.
 
 | Name | | What it does |
 |---|---|---|
-| [`SyncPrefs`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L6) | class | The paired computer. The token is only valid on your own network and can be revoked from the computer. */ |
-| [`Paired`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L8) | class | Saved computer: host, port, token, name. |
-| [`save`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L15) |  | Stores a new pairing. |
-| [`updateAddress`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L17) |  | New address after rediscovery. |
-| [`forget`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L18) |  | Removes the pairing. |
+| [`SyncPrefs`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L7) | class | The paired computer. The token is only valid on your own network and can be revoked from the computer. */ |
+| [`Paired`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L9) | class | Saved computer: host, port, token, name. |
+| [`save`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L16) |  | Stores a new pairing. |
+| [`updateAddress`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L18) |  | New address after rediscovery. |
+| [`use`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L26) |  | Makes an address the one in use; the old one stays as an alternative. */ |
+| [`addAddress`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L33) |  | Saves a typed address as an alternative (first in line). |
+| [`removeAddress`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L34) |  | Forgets an alternative address. |
+| [`learn`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L36) |  | Remembers what the computer reported (Tailscale etc.); typed addresses are kept. */ |
+| [`forget`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L44) |  | Removes the pairing. |
 
 #### [`sync/SyncProtocol.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt)
 
@@ -1027,18 +1065,26 @@ Every function and class, by file. Click a name to jump to its line.
 | [`WirePlaylist`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L31) | class | Playlist in the wire format. |
 | [`toJson`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L34) |  | WirePlaylist → JSON. |
 | [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L39) |  | JSON → WirePlaylist. |
-| [`Manifest`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L48) | class | Computer name, tracks, playlists. |
-| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L50) |  | JSON → Manifest. |
-| [`str`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L58) |  | Nullable string read (JSON null → null, not "null"). |
+| [`Endpoint`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L49) | class | One way to reach the computer. kind: lan, tailscale, other (reported by the computer) or null; manual if typed in. */ |
+| [`toJson`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L52) |  | WirePlaylist → JSON. |
+| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L54) |  | JSON → Manifest. |
+| [`parse`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L56) |  | "100.1.2.3", "pc.tailnet.ts.net:47800", "http://10.0.0.2:47800/" → Endpoint, or null if it isn't an address. */ |
+| [`Manifest`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L66) | class | Computer name, tracks, playlists. |
+| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L68) |  | JSON → Manifest. |
+| [`str`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L77) |  | Nullable string read (JSON null → null, not "null"). |
 
 #### [`sync/SyncRules.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt)
 
 | Name | | What it does |
 |---|---|---|
-| [`SyncRules`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L6) | class | Same rules as the desktop app's syncCore.js (shared test fixtures keep them identical). */ |
-| [`contentKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L10) |  | Content fingerprint: whole file if ≤512 KiB, else first+last 256 KiB; then the size as text. */ |
-| [`isSourceKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L19) |  | Download id vs content hash. |
-| [`idForKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L22) |  | Local id for a song received from the other device. */ |
+| [`SyncRules`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L8) | class | Same rules as the desktop app's syncCore.js (shared test fixtures keep them identical). */ |
+| [`contentKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L12) |  | Content fingerprint: whole file if ≤512 KiB, else first+last 256 KiB; then the size as text. */ |
+| [`isSourceKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L21) |  | Download id vs content hash. |
+| [`hex`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L23) |  | Bytes → lowercase hex. |
+| [`sha256Hex`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L24) |  | SHA-256 of a string, as hex (the same as the hub's sha256()). |
+| [`deviceId`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L26) |  | Non-secret id the hub uses to find this phone's pairing: first 32 hex of sha256(sha256(token)). */ |
+| [`verifyProof`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L28) |  | What only the real hub (which stores sha256(token)) can answer to a nonce. */ |
+| [`idForKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L35) |  | Local id for a song received from the other device. */ |
 
 #### [`sync/SyncWorker.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt)
 
@@ -1047,9 +1093,9 @@ Every function and class, by file. Click a name to jump to its line.
 | [`SyncWorker`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L23) | class | Runs one sync in the background (keeps going with the screen off). */ |
 | [`enqueue`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L31) |  | wifiOnly: automatic syncs wait for Wi-Fi; a tap on "Sync now" goes straight away. */ |
 | [`doWork`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L39) |  | Connects (rediscovering the computer if its address changed), runs the engine with progress, saves the result; a 401 unpairs. |
-| [`fail`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L69) |  | Saves and returns a failure message. |
-| [`notify`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L71) |  | Updates the foreground notification. |
-| [`info`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L75) |  | Foreground notification with progress. |
+| [`fail`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L72) |  | Saves and returns a failure message. |
+| [`notify`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L74) |  | Updates the foreground notification. |
+| [`info`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L78) |  | Foreground notification with progress. |
 
 #### [`ui/Components.kt`](android/app/src/main/java/dev/pulse/player/ui/Components.kt)
 
@@ -1140,15 +1186,18 @@ Every function and class, by file. Click a name to jump to its line.
 |---|---|---|
 | [`SyncUi`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L43) | class | Sync job state for the screen. |
 | [`SyncViewModel`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L45) | class | Pairing, discovery, sync job progress and preferences. |
-| [`startDiscovery`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L62) |  | Starts looking for computers over mDNS. |
-| [`onCleared`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L63) |  | Stops discovery. |
-| [`pair`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L66) |  | Returns an error message, or null on success (then starts the first sync). */ |
-| [`syncNow`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L77) |  | Enqueues a sync right away. |
-| [`unpair`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L78) |  | Forgets the computer. |
-| [`setAuto`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L79) |  | Toggles automatic sync on launch. |
-| [`SyncScreen`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L83) |  | Paired: status, progress, sync now, auto, unpair. Unpaired: instructions, discovered computers, manual address. |
-| [`CodeDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L169) |  | 6-digit code entry; pairs and starts the first sync. |
-| [`ManualDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L200) |  | host:port entry when discovery doesn't find the computer. |
+| [`startDiscovery`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L65) |  | Starts looking for computers over mDNS. |
+| [`onCleared`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L66) |  | Stops discovery. |
+| [`pair`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L69) |  | Returns an error message, or null on success (then starts the first sync). */ |
+| [`syncNow`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L80) |  | Enqueues a sync right away. |
+| [`unpair`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L81) |  | Forgets the computer. |
+| [`addAddress`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L84) |  | Adds an address (Tailscale IP or name, a new IP…) and checks it right away. No pairing code: the computer must prove itself. */ |
+| [`removeAddress`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L95) |  | Removes an alternative address and refreshes the list. |
+| [`setAuto`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L96) |  | Toggles automatic sync on launch. |
+| [`SyncScreen`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L100) |  | Paired: status, progress, sync now, auto, unpair. Unpaired: instructions, discovered computers, manual address. |
+| [`CodeDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L211) |  | 6-digit code entry; pairs and starts the first sync. |
+| [`AddressDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L242) |  | Dialog for typing an extra address (Tailscale IP/name or host:port). |
+| [`ManualDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L263) |  | host:port entry when discovery doesn't find the computer. |
 
 #### [`ui/theme/Theme.kt`](android/app/src/main/java/dev/pulse/player/ui/theme/Theme.kt)
 
@@ -1162,10 +1211,11 @@ Every function and class, by file. Click a name to jump to its line.
 
 | Name | | What it does |
 |---|---|---|
-| [`Demo`](ios/Pulse/Core/Demo.swift#L4) | class | `-demo` launch argument: a throwaway library with three generated tones (UI tests, screenshots). |
-| [`root`](ios/Pulse/Core/Demo.swift#L7) |  | A fresh temporary folder for the demo library. |
-| [`seed`](ios/Pulse/Core/Demo.swift#L13) |  | Adds three generated songs (one liked, one with synced lyrics) and a playlist. |
-| [`wav`](ios/Pulse/Core/Demo.swift#L30) |  | 16-bit mono PCM sine wave, gently faded. |
+| [`Demo`](ios/Pulse/Core/Demo.swift#L5) | class | `-demo` launch argument: a throwaway library with three generated tones (UI tests, screenshots). |
+| [`root`](ios/Pulse/Core/Demo.swift#L8) |  | A fresh temporary folder for the demo library. |
+| [`seed`](ios/Pulse/Core/Demo.swift#L14) |  | Adds three generated songs (one liked, one with synced lyrics) and a playlist. |
+| [`cover`](ios/Pulse/Core/Demo.swift#L35) |  | A generated cover: gradient with rings. |
+| [`wav`](ios/Pulse/Core/Demo.swift#L52) |  | 16-bit mono PCM sine wave, gently faded. |
 
 #### [`Core/Importer.swift`](ios/Pulse/Core/Importer.swift)
 
@@ -1308,16 +1358,17 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Hello`](ios/Pulse/Sync/SyncAPI.swift#L49) | class | GET /api/hello: app id, protocol, computer name, version and features. |
 | [`hello`](ios/Pulse/Sync/SyncAPI.swift#L51) |  | Checks the address really is Pulse. |
 | [`pair`](ios/Pulse/Sync/SyncAPI.swift#L57) |  | Returns (token, computer name). |
-| [`manifest`](ios/Pulse/Sync/SyncAPI.swift#L63) |  | Fetches the computer's library listing. |
-| [`download`](ios/Pulse/Sync/SyncAPI.swift#L66) |  | Streams a song to a temp file (no memory spike for long mixes). |
-| [`downloadArt`](ios/Pulse/Sync/SyncAPI.swift#L72) |  | Fetches a song's cover art (false if there is none). |
-| [`upload`](ios/Pulse/Sync/SyncAPI.swift#L77) |  | PUTs a song file, with its tags in the base64 `X-Pulse-Meta` header. |
-| [`uploadArt`](ios/Pulse/Sync/SyncAPI.swift#L86) |  | PUTs cover art for a song the computer already has. |
-| [`merge`](ios/Pulse/Sync/SyncAPI.swift#L92) |  | Sends this phone's likes/lyrics/playlists; returns the merged result. |
-| [`Queued`](ios/Pulse/Sync/SyncAPI.swift#L98) | class | Remote downloads & search: run by the computer's downloader. |
-| [`requestDownload`](ios/Pulse/Sync/SyncAPI.swift#L99) |  | POST /api/download: asks the computer to download a link. |
-| [`jobs`](ios/Pulse/Sync/SyncAPI.swift#L103) |  | GET /api/jobs: the computer's download queue. |
-| [`search`](ios/Pulse/Sync/SyncAPI.swift#L107) |  | POST /api/search: search YouTube/SoundCloud on the computer. |
+| [`verify`](ios/Pulse/Sync/SyncAPI.swift#L64) |  | Asks the computer to prove it holds this phone's pairing, without sending the token. Returns the computer's name. |
+| [`manifest`](ios/Pulse/Sync/SyncAPI.swift#L73) |  | Fetches the computer's library listing. |
+| [`download`](ios/Pulse/Sync/SyncAPI.swift#L76) |  | Streams a song to a temp file (no memory spike for long mixes). |
+| [`downloadArt`](ios/Pulse/Sync/SyncAPI.swift#L82) |  | Fetches a song's cover art (false if there is none). |
+| [`upload`](ios/Pulse/Sync/SyncAPI.swift#L87) |  | PUTs a song file, with its tags in the base64 `X-Pulse-Meta` header. |
+| [`uploadArt`](ios/Pulse/Sync/SyncAPI.swift#L96) |  | PUTs cover art for a song the computer already has. |
+| [`merge`](ios/Pulse/Sync/SyncAPI.swift#L102) |  | Sends this phone's likes/lyrics/playlists; returns the merged result. |
+| [`Queued`](ios/Pulse/Sync/SyncAPI.swift#L108) | class | Remote downloads & search: run by the computer's downloader. |
+| [`requestDownload`](ios/Pulse/Sync/SyncAPI.swift#L109) |  | POST /api/download: asks the computer to download a link. |
+| [`jobs`](ios/Pulse/Sync/SyncAPI.swift#L113) |  | GET /api/jobs: the computer's download queue. |
+| [`search`](ios/Pulse/Sync/SyncAPI.swift#L117) |  | POST /api/search: search YouTube/SoundCloud on the computer. |
 
 #### [`Sync/SyncEngine.swift`](ios/Pulse/Sync/SyncEngine.swift)
 
@@ -1334,39 +1385,45 @@ Every function and class, by file. Click a name to jump to its line.
 | [`applyPlaylists`](ios/Pulse/Sync/SyncEngine.swift#L13) |  | Applies merged playlists. |
 | [`SyncProgress`](ios/Pulse/Sync/SyncEngine.swift#L16) | class | Current phase and counts, shown in the Computer tab. |
 | [`SyncResult`](ios/Pulse/Sync/SyncEngine.swift#L18) | class | What a sync did, with a one-line summary. |
-| [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L32) | class | One sync, same steps as Android's SyncEngine: compare → receive → send → merge likes, lyrics & playlists. Song deletions never sync, so nothing is ever lost. |
-| [`run`](ios/Pulse/Sync/SyncEngine.swift#L36) |  | One sync: manifest → receive missing songs → send songs the computer lacks → merge meta and playlists. |
-| [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L85) | class | SyncLocal backed by the app's Library. |
-| [`key`](ios/Pulse/Sync/SyncEngine.swift#L90) |  | Sync key per track: its source id for downloads, else a content hash (computed once, off the main thread, then cached). |
-| [`keyed`](ios/Pulse/Sync/SyncEngine.swift#L97) |  | All songs whose files exist, with their keys (duplicates of the same file dropped). |
-| [`track`](ios/Pulse/Sync/SyncEngine.swift#L104) |  | Finds a local song by sync key. |
-| [`tracks`](ios/Pulse/Sync/SyncEngine.swift#L106) |  | Songs with keys, sizes and meta in wire form (hashing is done once and cached). |
-| [`playlists`](ios/Pulse/Sync/SyncEngine.swift#L115) |  | Playlists with song ids mapped to sync keys. |
-| [`audioFile`](ios/Pulse/Sync/SyncEngine.swift#L121) |  | Finds the song file by sync key. |
-| [`art`](ios/Pulse/Sync/SyncEngine.swift#L122) |  | Reads a song's art for upload. |
-| [`tempFile`](ios/Pulse/Sync/SyncEngine.swift#L126) |  | A unique temp path for incoming audio/art. |
-| [`saveIncoming`](ios/Pulse/Sync/SyncEngine.swift#L129) |  | Moves a received song into the Pulse folder and adds it with its likes, lyrics and art (id from `idForKey`). |
-| [`applyMeta`](ios/Pulse/Sync/SyncEngine.swift#L146) |  | Writes the merged likes, lyrics, offsets and play counts back onto local songs. |
-| [`applyPlaylists`](ios/Pulse/Sync/SyncEngine.swift#L156) |  | Writes merged playlists (keys → local ids), keeping tombstones. |
+| [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L33) | class | One sync, same steps as Android's SyncEngine: compare → receive → send → merge likes, lyrics & playlists. Song deletions never sync, so nothing is ever lost. |
+| [`run`](ios/Pulse/Sync/SyncEngine.swift#L37) |  | One sync: manifest → receive missing songs → send songs the computer lacks → merge meta and playlists. |
+| [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L86) | class | SyncLocal backed by the app's Library. |
+| [`key`](ios/Pulse/Sync/SyncEngine.swift#L91) |  | Sync key per track: its source id for downloads, else a content hash (computed once, off the main thread, then cached). |
+| [`keyed`](ios/Pulse/Sync/SyncEngine.swift#L98) |  | All songs whose files exist, with their keys (duplicates of the same file dropped). |
+| [`track`](ios/Pulse/Sync/SyncEngine.swift#L105) |  | Finds a local song by sync key. |
+| [`tracks`](ios/Pulse/Sync/SyncEngine.swift#L107) |  | Songs with keys, sizes and meta in wire form (hashing is done once and cached). |
+| [`playlists`](ios/Pulse/Sync/SyncEngine.swift#L116) |  | Playlists with song ids mapped to sync keys. |
+| [`audioFile`](ios/Pulse/Sync/SyncEngine.swift#L122) |  | Finds the song file by sync key. |
+| [`art`](ios/Pulse/Sync/SyncEngine.swift#L123) |  | Reads a song's art for upload. |
+| [`tempFile`](ios/Pulse/Sync/SyncEngine.swift#L127) |  | A unique temp path for incoming audio/art. |
+| [`saveIncoming`](ios/Pulse/Sync/SyncEngine.swift#L130) |  | Moves a received song into the Pulse folder and adds it with its likes, lyrics and art (id from `idForKey`). |
+| [`applyMeta`](ios/Pulse/Sync/SyncEngine.swift#L147) |  | Writes the merged likes, lyrics, offsets and play counts back onto local songs. |
+| [`applyPlaylists`](ios/Pulse/Sync/SyncEngine.swift#L157) |  | Writes merged playlists (keys → local ids), keeping tombstones. |
 
 #### [`Sync/SyncManager.swift`](ios/Pulse/Sync/SyncManager.swift)
 
 | Name | | What it does |
 |---|---|---|
 | [`SyncManager`](ios/Pulse/Sync/SyncManager.swift#L7) | class | Pairing, syncing and the computer's downloads, as seen from the iPhone. |
-| [`Pairing`](ios/Pulse/Sync/SyncManager.swift#L8) | class | The paired computer: address, port and name (the token is in the Keychain). |
-| [`pair`](ios/Pulse/Sync/SyncManager.swift#L46) |  | MARK: pairing |
-| [`forget`](ios/Pulse/Sync/SyncManager.swift#L58) |  | Unpairs: drops the token and address. |
-| [`relocate`](ios/Pulse/Sync/SyncManager.swift#L65) |  | The computer moved to a new address (found again via Bonjour). |
-| [`refresh`](ios/Pulse/Sync/SyncManager.swift#L72) |  | Checks the computer is reachable and what it can do. |
-| [`sync`](ios/Pulse/Sync/SyncManager.swift#L89) |  | MARK: sync |
-| [`syncIfStale`](ios/Pulse/Sync/SyncManager.swift#L94) |  | Syncs unless the last one was under 2 minutes ago. |
-| [`cancelSync`](ios/Pulse/Sync/SyncManager.swift#L98) |  | Stops a running sync (finished songs stay). |
-| [`runSync`](ios/Pulse/Sync/SyncManager.swift#L100) |  | Runs SyncEngine with progress, keeps the screen awake, maps errors to friendly text (401 → unpair), and re-runs if another sync was requested meanwhile. |
-| [`requestDownload`](ios/Pulse/Sync/SyncManager.swift#L129) |  | MARK: remote downloads & search |
-| [`search`](ios/Pulse/Sync/SyncManager.swift#L136) |  | Searches through the computer. |
-| [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L140) |  | Refreshes the computer's download list; when a job newly finishes with songs saved, starts a sync to bring them over. |
-| [`startPolling`](ios/Pulse/Sync/SyncManager.swift#L155) |  | Polls while the computer has active downloads (and briefly after), then stops. |
+| [`Endpoint`](ios/Pulse/Sync/SyncManager.swift#L9) | class | One way to reach the computer. `kind`: lan, tailscale, other (learned from the computer) or nil; `manual` if you typed it. |
+| [`Pairing`](ios/Pulse/Sync/SyncManager.swift#L17) | class | The paired computer: the address in use, the alternatives, and its name (the token is in the Keychain). |
+| [`pair`](ios/Pulse/Sync/SyncManager.swift#L62) |  | MARK: pairing |
+| [`forget`](ios/Pulse/Sync/SyncManager.swift#L74) |  | Unpairs: drops the token and address. |
+| [`save`](ios/Pulse/Sync/SyncManager.swift#L80) |  | Stores the pairing (address list included) in UserDefaults. |
+| [`use`](ios/Pulse/Sync/SyncManager.swift#L95) |  | Makes an address the one in use; the old one stays as an alternative. |
+| [`addAddress`](ios/Pulse/Sync/SyncManager.swift#L103) |  | Adds an address by hand ("100.101.2.3", "my-pc.tailnet.ts.net:47800"). Port defaults to the current one. |
+| [`removeAddress`](ios/Pulse/Sync/SyncManager.swift#L117) |  | Forgets an alternative address. |
+| [`learn`](ios/Pulse/Sync/SyncManager.swift#L123) |  | Remembers the addresses the computer reported (Tailscale etc.), so they work later away from home. Typed ones are kept. |
+| [`connect`](ios/Pulse/Sync/SyncManager.swift#L134) |  | Finds an address where the paired computer answers, trying all of them at once. Each one must prove it holds this phone's pairing (`/api/verify`) before the token is ever sent there, so adding an address needs no new code: a different machine at that address can't answer. |
+| [`refresh`](ios/Pulse/Sync/SyncManager.swift#L164) |  | Checks the computer is reachable (on any of its addresses) and what it can do. |
+| [`sync`](ios/Pulse/Sync/SyncManager.swift#L167) |  | MARK: sync |
+| [`syncIfStale`](ios/Pulse/Sync/SyncManager.swift#L172) |  | Syncs unless the last one was under 2 minutes ago. |
+| [`cancelSync`](ios/Pulse/Sync/SyncManager.swift#L176) |  | Stops a running sync (finished songs stay). |
+| [`runSync`](ios/Pulse/Sync/SyncManager.swift#L178) |  | Runs SyncEngine with progress, keeps the screen awake, maps errors to friendly text (401 → unpair), and re-runs if another sync was requested meanwhile. |
+| [`requestDownload`](ios/Pulse/Sync/SyncManager.swift#L213) |  | MARK: remote downloads & search |
+| [`search`](ios/Pulse/Sync/SyncManager.swift#L221) |  | Searches through the computer. |
+| [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L226) |  | Refreshes the computer's download list; when a job newly finishes with songs saved, starts a sync to bring them over. |
+| [`startPolling`](ios/Pulse/Sync/SyncManager.swift#L241) |  | Polls while the computer has active downloads (and briefly after), then stops. |
 
 #### [`Sync/SyncRules.swift`](ios/Pulse/Sync/SyncRules.swift)
 
@@ -1375,27 +1432,32 @@ Every function and class, by file. Click a name to jump to its line.
 | [`SyncRules`](ios/Pulse/Sync/SyncRules.swift#L5) | class | The sync rules shared by every Pulse app (desktop syncCore.js, Android SyncRules.kt). Same algorithm, same test fixtures. |
 | [`contentKey`](ios/Pulse/Sync/SyncRules.swift#L9) |  | Content fingerprint: SHA-1 of the whole file (≤512 KiB) or its first+last 256 KiB, then the size as text. |
 | [`isSourceKey`](ios/Pulse/Sync/SyncRules.swift#L28) |  | True for download ids like `Youtube_abc` (not content, local or sync ids). |
-| [`idForKey`](ios/Pulse/Sync/SyncRules.swift#L33) |  | Local track id for a song received from the computer. |
-| [`mergeMeta`](ios/Pulse/Sync/SyncRules.swift#L36) |  | Newest wins per field group; an unstamped "no lyrics" never beats real lyrics. |
-| [`mergePlaylists`](ios/Pulse/Sync/SyncRules.swift#L47) |  | Newest change (edit or deletion) wins; deletions stay as tombstones. |
-| [`WireTrack`](ios/Pulse/Sync/SyncRules.swift#L57) | class | A song as listed in the hub's manifest (same JSON fields as desktop and Android). |
-| [`WireMeta`](ios/Pulse/Sync/SyncRules.swift#L78) | class | The part of a song that merges (likes, lyrics, plays). |
-| [`WirePlaylist`](ios/Pulse/Sync/SyncRules.swift#L107) | class | A playlist on the wire: song keys instead of local ids, plus edit/deletion stamps. |
-| [`Manifest`](ios/Pulse/Sync/SyncRules.swift#L116) | class | GET /api/manifest: the computer's songs and playlists. |
-| [`MergeResult`](ios/Pulse/Sync/SyncRules.swift#L117) | class | POST /api/merge reply: merged song meta and playlists. |
-| [`RemoteJob`](ios/Pulse/Sync/SyncRules.swift#L120) | class | A download running on the computer. |
-| [`SearchHit`](ios/Pulse/Sync/SyncRules.swift#L134) | class | A search hit found by the computer (YouTube / SoundCloud). |
+| [`sha256Hex`](ios/Pulse/Sync/SyncRules.swift#L32) |  | SHA-256 of a string, as hex (the same as the hub's sha256()). |
+| [`deviceId`](ios/Pulse/Sync/SyncRules.swift#L34) |  | Non-secret id the hub uses to find this phone's pairing: first 32 hex of sha256(sha256(token)). |
+| [`verifyProof`](ios/Pulse/Sync/SyncRules.swift#L36) |  | What only the real hub (which stores sha256(token)) can answer to a nonce. |
+| [`idForKey`](ios/Pulse/Sync/SyncRules.swift#L42) |  | Local track id for a song received from the computer. |
+| [`mergeMeta`](ios/Pulse/Sync/SyncRules.swift#L45) |  | Newest wins per field group; an unstamped "no lyrics" never beats real lyrics. |
+| [`mergePlaylists`](ios/Pulse/Sync/SyncRules.swift#L56) |  | Newest change (edit or deletion) wins; deletions stay as tombstones. |
+| [`WireTrack`](ios/Pulse/Sync/SyncRules.swift#L66) | class | A song as listed in the hub's manifest (same JSON fields as desktop and Android). |
+| [`WireMeta`](ios/Pulse/Sync/SyncRules.swift#L87) | class | The part of a song that merges (likes, lyrics, plays). |
+| [`WirePlaylist`](ios/Pulse/Sync/SyncRules.swift#L116) | class | A playlist on the wire: song keys instead of local ids, plus edit/deletion stamps. |
+| [`RemoteAddress`](ios/Pulse/Sync/SyncRules.swift#L126) | class | An address the computer can be reached on (`kind`: lan, tailscale, other). |
+| [`Manifest`](ios/Pulse/Sync/SyncRules.swift#L127) | class | GET /api/manifest: the computer's songs and playlists. |
+| [`MergeResult`](ios/Pulse/Sync/SyncRules.swift#L128) | class | POST /api/merge reply: merged song meta and playlists. |
+| [`RemoteJob`](ios/Pulse/Sync/SyncRules.swift#L131) | class | A download running on the computer. |
+| [`SearchHit`](ios/Pulse/Sync/SyncRules.swift#L145) | class | A search hit found by the computer (YouTube / SoundCloud). |
 
 #### [`Views/ComputerView.swift`](ios/Pulse/Views/ComputerView.swift)
 
 | Name | | What it does |
 |---|---|---|
 | [`ComputerView`](ios/Pulse/Views/ComputerView.swift#L3) | class | Pairing (found computers, manual address), sync status and the computer's downloads. |
-| [`PairTarget`](ios/Pulse/Views/ComputerView.swift#L9) | class | A computer chosen to pair with. |
-| [`status`](ios/Pulse/Views/ComputerView.swift#L78) |  | Connection dot, last sync result/progress and Sync now / Stop. |
-| [`icon`](ios/Pulse/Views/ComputerView.swift#L129) |  | Icon for a download state. |
-| [`PairSheet`](ios/Pulse/Views/ComputerView.swift#L135) | class | Enter the 6-digit code shown on the computer (and the address, when it wasn't found automatically). |
-| [`pair`](ios/Pulse/Views/ComputerView.swift#L180) |  | Parses the address (host[:port], http:// stripped) and pairs with the code. |
+| [`PairTarget`](ios/Pulse/Views/ComputerView.swift#L11) | class | A computer chosen to pair with. |
+| [`addresses`](ios/Pulse/Views/ComputerView.swift#L56) |  | The Addresses list: the one in use, alternatives (swipe to remove) and "Add address". |
+| [`status`](ios/Pulse/Views/ComputerView.swift#L116) |  | Connection dot, last sync result/progress and Sync now / Stop. |
+| [`icon`](ios/Pulse/Views/ComputerView.swift#L167) |  | Icon for a download state. |
+| [`PairSheet`](ios/Pulse/Views/ComputerView.swift#L173) | class | Enter the 6-digit code shown on the computer (and the address, when it wasn't found automatically). |
+| [`pair`](ios/Pulse/Views/ComputerView.swift#L218) |  | Parses the address (host[:port], http:// stripped) and pairs with the code. |
 
 #### [`Views/LibraryView.swift`](ios/Pulse/Views/LibraryView.swift)
 
@@ -1414,15 +1476,15 @@ Every function and class, by file. Click a name to jump to its line.
 | Name | | What it does |
 |---|---|---|
 | [`NowPlayingView`](ios/Pulse/Views/NowPlayingView.swift#L4) | class | Full-screen player over blurred art: scrubber, controls, like, lyrics, queue, AirPlay; pull down to close. |
-| [`background`](ios/Pulse/Views/NowPlayingView.swift#L51) |  | Blurred cover art (or gradient) behind the player. |
-| [`titleRow`](ios/Pulse/Views/NowPlayingView.swift#L75) |  | Title, artist and the like button. |
-| [`footer`](ios/Pulse/Views/NowPlayingView.swift#L112) |  | Lyrics toggle and AirPlay picker. |
-| [`Scrubber`](ios/Pulse/Views/NowPlayingView.swift#L125) | class | Seek bar that grows while dragged and seeks on release; VoiceOver can adjust it in 10 s steps. |
-| [`LyricsPanel`](ios/Pulse/Views/NowPlayingView.swift#L159) | class | Synced lyrics that follow the song; tap a line to jump there. Plain lyrics just scroll. |
-| [`synced`](ios/Pulse/Views/NowPlayingView.swift#L178) |  | The scrolling lyric lines: active line bright, follows the song unless you scrolled in the last 3 s, tap to seek. |
-| [`nudge`](ios/Pulse/Views/NowPlayingView.swift#L213) |  | Moves the lyrics earlier/later by 250 ms (stamped so it syncs). |
-| [`QueueSheet`](ios/Pulse/Views/NowPlayingView.swift#L236) | class | Up next: tap a song to jump to it. |
-| [`AirPlayButton`](ios/Pulse/Views/NowPlayingView.swift#L266) | class | The system AirPlay / Bluetooth route picker. |
+| [`background`](ios/Pulse/Views/NowPlayingView.swift#L54) |  | Blurred cover art (or gradient) behind the player. |
+| [`titleRow`](ios/Pulse/Views/NowPlayingView.swift#L81) |  | Title, artist and the like button. |
+| [`footer`](ios/Pulse/Views/NowPlayingView.swift#L118) |  | Lyrics toggle and AirPlay picker. |
+| [`Scrubber`](ios/Pulse/Views/NowPlayingView.swift#L131) | class | Seek bar that grows while dragged and seeks on release; VoiceOver can adjust it in 10 s steps. |
+| [`LyricsPanel`](ios/Pulse/Views/NowPlayingView.swift#L165) | class | Synced lyrics that follow the song; tap a line to jump there. Plain lyrics just scroll. |
+| [`synced`](ios/Pulse/Views/NowPlayingView.swift#L184) |  | The scrolling lyric lines: active line bright, follows the song unless you scrolled in the last 3 s, tap to seek. |
+| [`nudge`](ios/Pulse/Views/NowPlayingView.swift#L219) |  | Moves the lyrics earlier/later by 250 ms (stamped so it syncs). |
+| [`QueueSheet`](ios/Pulse/Views/NowPlayingView.swift#L242) | class | Up next: tap a song to jump to it. |
+| [`AirPlayButton`](ios/Pulse/Views/NowPlayingView.swift#L272) | class | The system AirPlay / Bluetooth route picker. |
 
 #### [`Views/PlaylistsView.swift`](ios/Pulse/Views/PlaylistsView.swift)
 
@@ -1456,10 +1518,10 @@ Every function and class, by file. Click a name to jump to its line.
 | Name | | What it does |
 |---|---|---|
 | [`Theme`](ios/Pulse/Views/Theme.swift#L3) | class | Colours (dark, violet accent) and a stable per-song gradient for songs without art. |
-| [`gradient`](ios/Pulse/Views/Theme.swift#L13) |  | A stable gradient per song for when there's no cover art. |
-| [`formatTime`](ios/Pulse/Views/Theme.swift#L22) |  | ms → m:ss (or h:mm:ss). |
-| [`Artwork`](ios/Pulse/Views/Theme.swift#L27) | class | Cover art, or a gradient with a note when there is none. |
-| [`Toast`](ios/Pulse/Views/Theme.swift#L47) | class | The capsule message shown at the top. |
-| [`EmptyState`](ios/Pulse/Views/Theme.swift#L57) | class | Icon + title + message for empty lists. |
+| [`gradient`](ios/Pulse/Views/Theme.swift#L15) |  | A stable gradient per song for when there's no cover art. |
+| [`formatTime`](ios/Pulse/Views/Theme.swift#L24) |  | ms → m:ss (or h:mm:ss). |
+| [`Artwork`](ios/Pulse/Views/Theme.swift#L29) | class | Cover art, or a gradient with a note when there is none. |
+| [`Toast`](ios/Pulse/Views/Theme.swift#L49) | class | The capsule message shown at the top. |
+| [`EmptyState`](ios/Pulse/Views/Theme.swift#L59) | class | Icon + title + message for empty lists. |
 
-<sub>786 functions and classes indexed.</sub>
+<sub>822 functions and classes indexed.</sub>

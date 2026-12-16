@@ -10,8 +10,9 @@ struct NowPlayingView: View {
 
     var body: some View {
         let p = model.player
+        // The blurred art is a .background, so it can never change the layout. As a ZStack child, a fill-scaled
+        // image sized itself to the screen's height on both axes, pushing the controls off the sides of the screen.
         ZStack {
-            background(p.current)
             if let t = p.current {
                 VStack(spacing: 0) {
                     header.gesture(dismissDrag)
@@ -19,7 +20,7 @@ struct NowPlayingView: View {
                         LyricsPanel(track: t, clock: p.clock).padding(.top, 8)
                     } else {
                         Spacer(minLength: 12)
-                        Artwork(track: t, size: min(UIScreen.main.bounds.width - 56, 360), radius: 18)
+                        Artwork(track: t, size: min(UIScreen.main.bounds.width - 48, 360), radius: 18)
                             .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
                             .scaleEffect(p.isPlaying ? 1 : 0.9).animation(.spring(duration: 0.45), value: p.isPlaying)
                             .accessibilityIdentifier("np.art")
@@ -36,6 +37,8 @@ struct NowPlayingView: View {
                 EmptyState(icon: "music.note", title: "Nothing playing", message: "Pick a song from your library.")
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(background(p.current))
         .offset(y: dragY)
         .sheet(isPresented: $showQueue) { QueueSheet() }
         .foregroundStyle(.white)
@@ -51,11 +54,14 @@ struct NowPlayingView: View {
     private func background(_ t: Track?) -> some View {
         ZStack {
             Theme.bg
-            if let t, let img = model.library.artImage(t) {
-                Image(uiImage: img).resizable().scaledToFill().blur(radius: 60).opacity(0.55)
-            } else {
-                Rectangle().fill(Theme.gradient(t?.id ?? "pulse")).blur(radius: 80).opacity(0.45)
+            Color.clear.overlay {
+                if let t, let img = model.library.artImage(t) {
+                    Image(uiImage: img).resizable().scaledToFill().blur(radius: 60).opacity(0.55)
+                } else {
+                    Rectangle().fill(Theme.gradient(t?.id ?? "pulse")).blur(radius: 80).opacity(0.45)
+                }
             }
+            .clipped()
             LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
         }.ignoresSafeArea()
     }

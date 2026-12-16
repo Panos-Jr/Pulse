@@ -77,3 +77,29 @@ test('upload + merge round trip', async () => {
     assert.deepEqual(store.playlist('p1').trackIds, ['Youtube_a', 'Sync_C_abc123']);
   } finally { await sync.stop(); }
 });
+
+test('verify proves the hub knows the token without the phone sending it', async () => {
+  const crypto = require('node:crypto');
+  const { deviceIdFor, verifyProof, addressKind } = require('../src/main/sync');
+  const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+  const { sync, base } = await hub();
+  try {
+    const { code } = sync.startPairing();
+    const { token } = await fetch(`${base}/pair`, { method: 'POST', body: JSON.stringify({ code, device: 'iPhone' }) }).then(j);
+    const id = deviceIdFor(sha(token));
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const r = await fetch(`${base}/verify`, { method: 'POST', body: JSON.stringify({ id, nonce }) }).then(j);
+    assert.equal(r.proof, verifyProof(sha(token), nonce));
+    assert.notEqual(r.proof, verifyProof(sha('other'), nonce));
+    assert.equal((await fetch(`${base}/verify`, { method: 'POST', body: JSON.stringify({ id: 'f'.repeat(32), nonce }) })).status, 404);
+    assert.equal((await fetch(`${base}/verify`, { method: 'POST', body: JSON.stringify({ id, nonce: 'short' }) })).status, 400);
+    const m = await fetch(`${base}/manifest`, { headers: { Authorization: `Bearer ${token}` } }).then(j);
+    assert.ok(Array.isArray(m.addresses));
+    assert.equal(addressKind('100.101.2.3'), 'tailscale');
+    assert.equal(addressKind('192.168.1.4'), 'lan');
+    assert.equal(addressKind('8.8.8.8'), 'other');
+    // a known vector so the Swift and Kotlin ports can check against it
+    assert.equal(deviceIdFor(sha('abc')), sha(sha('abc')).slice(0, 32));
+    console.log('vector', JSON.stringify({ token: 'abc', id: deviceIdFor(sha('abc')), nonce: '0123456789abcdef', proof: verifyProof(sha('abc'), '0123456789abcdef') }));
+  } finally { await sync.stop(); }
+});

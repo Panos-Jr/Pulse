@@ -352,7 +352,8 @@ function SyncSection() {
       <div class="sub">Songs, lyrics, liked songs and playlists, both ways, over your Wi-Fi. Nothing goes through the internet.</div></div>
       <button class=${`switch ${s.running ? 'on' : ''}`} onClick=${() => call('sync:enable', !s.running)} /></div>
     ${s.running && html`<div class="setrow"><div class="grow"><div style="font-weight:600">${s.name}</div>
-        <div class="sub">Ready on ${s.addresses.length ? s.addresses.map((a) => `${a}:${s.port}`).join(' · ') : `port ${s.port} (no network found)`}</div></div>
+        <div class="sub">Ready on ${(s.reachable || []).length ? s.reachable.map((a) => `${a.host}:${a.port}${a.kind === 'tailscale' ? ' (Tailscale, works away from home)' : ''}`).join(' · ') : `port ${s.port} (no network found)`}</div>
+        <div class="sub">Paired phones learn these at each sync and switch between them on their own. To add one by hand: Computer → Addresses on the phone. No new code needed.</div></div>
       <button class="btn primary" onClick=${() => call('sync:pair')}>${s.pairing ? 'New code' : 'Pair a phone'}</button></div>`}
     ${s.pairing && left > 0 && html`<div class="card" style="display:flex;align-items:center;gap:24px;margin:10px 0">
       <div style="font:800 44px/1 ui-monospace,monospace;letter-spacing:10px;color:var(--accent);white-space:nowrap;flex:none">${s.pairing.code.slice(0, 3)} ${s.pairing.code.slice(3)}</div>

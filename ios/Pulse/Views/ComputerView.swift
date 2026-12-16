@@ -5,6 +5,8 @@ struct ComputerView: View {
     @State private var pairTarget: PairTarget?
     @State private var manual = false
     @State private var confirmForget = false
+    @State private var addingAddress = false
+    @State private var newAddress = ""
 
     struct PairTarget: Identifiable { var id: String { "\(host):\(port)" }; let name: String; let host: String; let port: Int }
 
@@ -14,6 +16,9 @@ struct ComputerView: View {
             List {
                 if let p = s.pairing {
                     Section { status(p) }
+                    Section { addresses(p) } header: { Text("Addresses") } footer: {
+                        Text("Pulse tries all of these and uses whichever answers. Your computer must prove it's the one you paired with before this iPhone talks to it, so adding an address needs no new code. Install Tailscale on both to sync away from home.")
+                    }
                     Section("Downloads on \(p.computer)") { jobs }
                     Section {
                         Button(role: .destructive) { confirmForget = true } label: { Label("Unpair this iPhone", systemImage: "xmark.circle") }
@@ -37,7 +42,8 @@ struct ComputerView: View {
             .onAppear { if s.isPaired { s.startPolling() } ; s.discovery.start() }
             .onDisappear { if s.isPaired { s.discovery.stop() } }
             .onChange(of: s.discovery.found) { _, found in
-                if let p = s.pairing, let f = found.first(where: { $0.name == p.computer }) { s.relocate(host: f.host, port: f.port) }
+                // the computer showed up on this Wi-Fi (maybe with a new IP): reconnect if we'd lost it
+                if let p = s.pairing, !s.online, found.contains(where: { $0.name == p.computer }) { Task { await s.refresh() } }
             }
             .sheet(item: $pairTarget) { t in PairSheet(target: t) }
             .sheet(isPresented: $manual) { PairSheet(target: nil) }
@@ -45,6 +51,38 @@ struct ComputerView: View {
                 Button("Unpair", role: .destructive) { s.forget() }
             } message: { Text("Your music stays on this iPhone. You can pair again any time.") }
         }
+    }
+
+    @ViewBuilder private func addresses(_ p: SyncManager.Pairing) -> some View {
+        let s = model.sync
+        ForEach(s.endpoints) { e in
+            let inUse = e.id == p.current.id
+            HStack(spacing: 10) {
+                Image(systemName: inUse && s.online ? "checkmark.circle.fill" : e.kind == "tailscale" ? "network" : "wifi")
+                    .foregroundStyle(inUse && s.online ? Color.green : Theme.text2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(e.id).font(.body.monospacedDigit())
+                    let note = [inUse ? (s.online ? "In use" : "Last used") : nil, e.label.nilIfEmpty].compactMap { $0 }.joined(separator: " · ")
+                    if !note.isEmpty { Text(note).font(.caption).foregroundStyle(Theme.text3) }
+                }
+            }
+            .swipeActions { if !inUse && (p.extra ?? []).contains(where: { $0.id == e.id }) {
+                Button(role: .destructive) { s.removeAddress(e) } label: { Label("Remove", systemImage: "trash") }
+            } }
+        }
+        Button { newAddress = ""; addingAddress = true } label: { Label("Add address", systemImage: "plus") }
+            .accessibilityIdentifier("address.add")
+            .alert("Add an address", isPresented: $addingAddress) {
+                TextField("100.101.2.3 or my-pc.tailnet.ts.net", text: $newAddress)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                Button("Add") {
+                    if s.addAddress(newAddress) {
+                        Task { model.say(await s.connect(force: true) ? "Connected to \(s.pairing?.computer ?? "your computer")" : "Saved. Pulse will try it next time") }
+                    } else { model.say("That doesn't look like an address") }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Your computer's Tailscale IP or name, or any other address it can be reached on. Port \(String(p.port)) is used unless you add :port.") }
+        if s.connecting { HStack(spacing: 8) { ProgressView(); Text("Trying addresses…").font(.footnote).foregroundStyle(Theme.text2) } }
     }
 
     private var intro: some View {

@@ -29,6 +29,15 @@ enum SyncRules {
         guard let k, !k.hasPrefix("C_"), !k.hasPrefix("Local_"), !k.hasPrefix("Sync_") else { return false }
         return downloadKey.firstMatch(in: k, range: NSRange(location: 0, length: (k as NSString).length)) != nil
     }
+    static func sha256Hex(_ s: String) -> String { SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
+    /// Non-secret id the hub uses to find this phone's pairing: first 32 hex of sha256(sha256(token)).
+    static func deviceId(token: String) -> String { String(sha256Hex(sha256Hex(token)).prefix(32)) }
+    /// What only the real hub (which stores sha256(token)) can answer to a nonce.
+    static func verifyProof(token: String, nonce: String) -> String {
+        let key = SymmetricKey(data: Data(sha256Hex(token).utf8))
+        return HMAC<SHA256>.authenticationCode(for: Data("pulse-verify:\(nonce)".utf8), using: key).map { String(format: "%02x", $0) }.joined()
+    }
+
     /// Local track id for a song received from the computer.
     static func idForKey(_ key: String) -> String { isSourceKey(key) ? key : "Sync_" + key }
 
@@ -113,7 +122,9 @@ struct WirePlaylist: Codable, Equatable {
     var deletedAt: Int64?
 }
 
-struct Manifest: Decodable { var name: String?; var tracks: [WireTrack]; var playlists: [WirePlaylist] }
+/// An address the computer can be reached on (`kind`: lan, tailscale, other).
+struct RemoteAddress: Codable, Equatable, Hashable { var host: String; var port: Int; var kind: String? }
+struct Manifest: Decodable { var name: String?; var addresses: [RemoteAddress]?; var tracks: [WireTrack]; var playlists: [WirePlaylist] }
 struct MergeResult: Decodable { var tracks: [WireMeta]; var playlists: [WirePlaylist] }
 
 /// A download running on the computer.

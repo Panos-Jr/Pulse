@@ -49,6 +49,12 @@ final class SyncRulesTests: XCTestCase {
         XCTAssertEqual(m.map(\.id).sorted(), ["a", "b", "c"])
     }
 
+    /// Same vector as desktop test/syncserver.test.js: the hub and the phone must compute identical ids and proofs.
+    func testVerifyVectorMatchesDesktop() {
+        XCTAssertEqual(SyncRules.deviceId(token: "abc"), "dfe7a23fefeea519e9bbfdd1a6be94c4")
+        XCTAssertEqual(SyncRules.verifyProof(token: "abc", nonce: "0123456789abcdef"), "3ac216744eef962ee6f5c24decb5881b74d87fa3f64736ea4e27f4b6485bf7f9")
+    }
+
     func testWireDecodingToleratesNullsAndMissingFields() throws {
         let json = #"{"tracks":[{"key":"Youtube_x","liked":true,"likedAt":5,"lyricsSynced":null,"lyricsPlain":null,"lyricsOffsetMs":0,"lyricsAt":0,"plays":2}],"playlists":[{"id":"p","name":"P","keys":["Youtube_x"],"createdAt":1,"updatedAt":2,"deletedAt":null}]}"#
         let r = try JSONDecoder().decode(MergeResult.self, from: Data(json.utf8))

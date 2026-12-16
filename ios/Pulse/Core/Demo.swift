@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// `-demo` launch argument: a throwaway library with three generated tones (UI tests, screenshots).
 enum Demo {
@@ -19,11 +20,32 @@ enum Demo {
         for (i, s) in songs.enumerated() {
             let name = "\(s.1) - \(s.0).wav"
             try? wav(freq: s.2, seconds: 20).write(to: library.musicDir.appendingPathComponent(name))
-            library.upsert(Track(id: "Local_demo\(i)", title: s.0, artist: s.1, album: "Demo", durationMs: 20_000, file: name,
+            // square and wide covers: big art must never stretch the player's layout
+            let art = "demo\(i).jpg"
+            try? cover(i, size: i == 1 ? CGSize(width: 1600, height: 900) : CGSize(width: 1400, height: 1400))
+                .write(to: library.artDir.appendingPathComponent(art))
+            library.upsert(Track(id: "Local_demo\(i)", title: s.0, artist: s.1, album: "Demo", durationMs: 20_000, file: name, art: art,
                                  addedAt: nowMs() - Int64(i * 1000), lyricsSynced: s.3, lyricsState: s.3 == nil ? .notFetched : .found,
                                  liked: i == 0, likedAt: i == 0 ? 1 : 0))
         }
         library.createPlaylist("Late night", ids: ["Local_demo1", "Local_demo0"])
+    }
+
+    /// A generated cover: gradient with rings.
+    static func cover(_ i: Int, size: CGSize) -> Data {
+        let hues: [CGFloat] = [0.72, 0.36, 0.55]
+        let img = UIGraphicsImageRenderer(size: size).image { ctx in
+            let c = ctx.cgContext
+            let colors = [UIColor(hue: hues[i % 3], saturation: 0.7, brightness: 0.9, alpha: 1).cgColor,
+                          UIColor(hue: hues[i % 3] + 0.1, saturation: 0.8, brightness: 0.25, alpha: 1).cgColor] as CFArray
+            c.drawLinearGradient(CGGradient(colorsSpace: nil, colors: colors, locations: nil)!, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            c.setStrokeColor(UIColor.white.withAlphaComponent(0.35).cgColor); c.setLineWidth(size.width / 60)
+            for r in stride(from: 0.12, through: 0.42, by: 0.1) {
+                let d = min(size.width, size.height) * r * 2
+                c.strokeEllipse(in: CGRect(x: size.width / 2 - d / 2, y: size.height / 2 - d / 2, width: d, height: d))
+            }
+        }
+        return img.jpegData(compressionQuality: 0.85) ?? Data()
     }
 
     /// 16-bit mono PCM sine wave, gently faded.

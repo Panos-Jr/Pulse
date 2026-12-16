@@ -21,6 +21,19 @@ class SyncRulesTest {
         assertEquals("C_27814271f7dda2c1889bf6cb", key("small.bin"))
         assertEquals("C_9f2ea2f6f5c73b995baff4f7", key("large.bin"))
     }
+    /** Same vector as desktop test/syncserver.test.js and the iOS tests. */
+    @Test fun verifyVectorMatchesDesktop() {
+        assertEquals("dfe7a23fefeea519e9bbfdd1a6be94c4", SyncRules.deviceId("abc"))
+        assertEquals("3ac216744eef962ee6f5c24decb5881b74d87fa3f64736ea4e27f4b6485bf7f9", SyncRules.verifyProof("abc", "0123456789abcdef"))
+    }
+
+    @Test fun parsesAddresses() {
+        assertEquals(Endpoint("100.101.2.3", 47800, "tailscale", true), Endpoint.parse(" 100.101.2.3 ", 47800))
+        assertEquals("pc.tailnet.ts.net:47801", Endpoint.parse("http://pc.tailnet.ts.net:47801/", 47800)?.id)
+        assertEquals(null, Endpoint.parse("not an address!", 47800))
+        assertEquals(null, Endpoint.parse("1.2.3.4:99999", 47800))
+    }
+
     @Test fun keys() {
         assertTrue(SyncRules.isSourceKey("Youtube_dQw4w9WgXcQ")); assertTrue(SyncRules.isSourceKey("Soundcloud_123"))
         assertFalse(SyncRules.isSourceKey("C_abc")); assertFalse(SyncRules.isSourceKey("Local_abc"))
@@ -76,6 +89,15 @@ class SyncIntegrationTest {
         val (token, name) = pub.pair(code, "Test Phone")
         try { pub.manifest(); fail("unauthenticated manifest") } catch (e: SyncError) { assertEquals(401, e.code) }
         val api = SyncApi("127.0.0.1", port.toInt(), token)
+
+        // the hub proves it holds our pairing; an unknown token gets nothing
+        assertEquals(name, pub.verify(token))
+        try { pub.verify("not-a-real-token"); fail("unknown device verified") } catch (e: SyncError) { assertEquals(404, e.code) }
+        // paired address is dead (home IP while out); the alternative answers and wins
+        val dead = Endpoint("127.0.0.1", 9)   // nothing listens on port 9
+        val alt = Endpoint("127.0.0.1", port.toInt(), manual = true)
+        assertEquals(alt to name, SyncConnect.find(listOf(dead, alt), token, dead))
+        assertEquals(null, SyncConnect.find(listOf(dead), token, dead, timeoutMs = 3_000))
 
         // first sync
         val r1 = SyncEngine(api, phone).run()

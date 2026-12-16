@@ -43,6 +43,17 @@ class SyncApi(val host: String, val port: Int, private val token: String? = null
         it.optString("name", "Computer")
     }
 
+    /**
+     * Asks the computer to prove it holds this phone's pairing, without sending the token (see the hub's verify()).
+     * Returns the computer's name. Lets the phone try any address safely.
+     */
+    fun verify(token: String): String {
+        val nonce = java.security.SecureRandom().let { r -> ByteArray(16).also(r::nextBytes) }.joinToString("") { "%02x".format(it) }
+        val r = SyncApi(host, port).postJson("verify", JSONObject().put("id", SyncRules.deviceId(token)).put("nonce", nonce), timeout = 5_000)
+        if (r.optString("proof") != SyncRules.verifyProof(token, nonce)) throw SyncError("That isn't the computer this phone paired with")
+        return r.optString("name", "Computer")
+    }
+
     /** Returns (token, computer name). */
     fun pair(code: String, device: String): Pair<String, String> =
         postJson("pair", JSONObject().put("code", code.filter(Char::isDigit)).put("device", device)).let { it.getString("token") to it.optString("name") }

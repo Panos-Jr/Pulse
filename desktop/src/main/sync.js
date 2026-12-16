@@ -13,6 +13,16 @@ const P = require('./parse');
 const S = require('./syncCore');
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
+/** Non-secret id a phone derives from its token: first 32 hex of sha256(sha256(token)). */
+const deviceIdFor = (tokenHash) => sha256(tokenHash).slice(0, 32);
+const verifyProof = (tokenHash, nonce) => crypto.createHmac('sha256', tokenHash).update(`pulse-verify:${nonce}`).digest('hex');
+/** 'tailscale' for 100.64.0.0/10 (Tailscale's CGNAT range), 'lan' for private ranges, else 'other'. */
+function addressKind(ip) {
+  const [a, b] = ip.split('.').map(Number);
+  if (a === 100 && b >= 64 && b <= 127) return 'tailscale';
+  if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) return 'lan';
+  return 'other';
+}
 const PROTOCOL = 1;
 
 class SyncServer extends EventEmitter {
@@ -28,9 +38,13 @@ class SyncServer extends EventEmitter {
   addresses() {
     return Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
   }
+  /** Every address a phone could reach this computer on, labelled (Tailscale/VPN addresses work away from home). */
+  reachable() {
+    return this.addresses().map((host) => ({ host, port: this.port, kind: addressKind(host) }));
+  }
   status() {
     return {
-      running: !!this.server, port: this.port, name: this.name, addresses: this.addresses(),
+      running: !!this.server, port: this.port, name: this.name, addresses: this.addresses(), reachable: this.reachable(),
       pairing: this.pairing && this.pairing.expires > Date.now() ? { code: this.pairing.code, expires: this.pairing.expires } : null,
       devices: (this.store.settings.syncDevices || []).map(({ tokenHash, ...d }) => d),
       active: [...this.active.values()],
@@ -104,6 +118,7 @@ class SyncServer extends EventEmitter {
 
     if (route === 'GET hello') return this.send(res, 200, { app: 'pulse', protocol: PROTOCOL, name: this.name, version: this.version, features: this.remote ? ['download', 'search'] : [] });
     if (route === 'POST pair') return this.pair(req, res);
+    if (route === 'POST verify') return this.verify(req, res);
 
     const dev = this.device(req);
     if (!dev) return this.fail(res, 401, 'Not paired');
@@ -124,6 +139,20 @@ class SyncServer extends EventEmitter {
       case 'POST search': return this.remoteSearch(req, res);
       default: return this.fail(res, 404, 'Unknown route');
     }
+  }
+
+  /**
+   * Proves this is the computer a phone paired with, without the phone revealing its token first.
+   * The phone sends a non-secret device id (derived from its token) and a random nonce; only the real hub,
+   * which stores sha256(token), can answer with HMAC(sha256(token), nonce). Lets a phone try any address
+   * (Tailscale, a new IP) safely, with no new pairing code.
+   */
+  async verify(req, res) {
+    const { id, nonce } = await this.json(req, 4096);
+    if (typeof nonce !== 'string' || nonce.length < 16 || nonce.length > 128 || typeof id !== 'string') return this.fail(res, 400, 'Bad request');
+    const dev = (this.store.settings.syncDevices || []).find((d) => deviceIdFor(d.tokenHash) === id);
+    if (!dev) return this.fail(res, 404, 'This phone is not paired with this computer');
+    return this.send(res, 200, { name: this.name, proof: verifyProof(dev.tokenHash, nonce) });
   }
 
   async pair(req, res) {
@@ -171,7 +200,7 @@ class SyncServer extends EventEmitter {
   }
   manifest() {
     const map = this.byKey();
-    return { name: this.name, protocol: PROTOCOL, tracks: [...map.entries()].map(([k, t]) => this.wireTrack(k, t)), playlists: this.wirePlaylists(map) };
+    return { name: this.name, protocol: PROTOCOL, addresses: this.reachable(), tracks: [...map.entries()].map(([k, t]) => this.wireTrack(k, t)), playlists: this.wirePlaylists(map) };
   }
 
   async sendFile(res, key, field) {
@@ -289,4 +318,4 @@ function unique(file) {
   for (let i = 2; ; i++) { const f = `${base} (${i})${ext}`; if (!fs.existsSync(f)) return f; }
 }
 
-module.exports = { SyncServer, PROTOCOL };
+module.exports = { deviceIdFor, verifyProof, addressKind, SyncServer, PROTOCOL };

@@ -45,9 +45,28 @@ data class WirePlaylist(
     }
 }
 
-data class Manifest(val name: String, val tracks: List<WireTrack>, val playlists: List<WirePlaylist>) {
+/** One way to reach the computer. kind: lan, tailscale, other (reported by the computer) or null; manual if typed in. */
+data class Endpoint(val host: String, val port: Int, val kind: String? = null, val manual: Boolean = false) {
+    val id get() = "$host:$port"
+    val label get() = when (kind) { "tailscale" -> "Tailscale"; "lan" -> "Home network"; "other" -> "Other network"; else -> if (manual) "Added by you" else "" }
+    fun toJson(): JSONObject = JSONObject().put("host", host).put("port", port).put("kind", kind ?: JSONObject.NULL).put("manual", manual)
+    companion object {
+        fun from(o: JSONObject) = Endpoint(o.getString("host"), o.getInt("port"), o.str("kind"), o.optBoolean("manual"))
+        /** "100.1.2.3", "pc.tailnet.ts.net:47800", "http://10.0.0.2:47800/" → Endpoint, or null if it isn't an address. */
+        fun parse(raw: String, defaultPort: Int): Endpoint? {
+            var a = raw.trim().removePrefix("http://").removePrefix("https://").substringBefore('/')
+            var port = defaultPort
+            if (a.count { it == ':' } == 1) { port = a.substringAfter(':').toIntOrNull() ?: return null; a = a.substringBefore(':') }
+            if (a.isEmpty() || !Regex("^[A-Za-z0-9.\\-]+$").matches(a) || port !in 1..65535) return null
+            return Endpoint(a, port, if (a.startsWith("100.")) "tailscale" else null, manual = true)
+        }
+    }
+}
+
+data class Manifest(val name: String, val tracks: List<WireTrack>, val playlists: List<WirePlaylist>, val addresses: List<Endpoint> = emptyList()) {
     companion object {
         fun from(o: JSONObject) = Manifest(
+            addresses = o.optJSONArray("addresses")?.let { a -> (0 until a.length()).map { Endpoint.from(a.getJSONObject(it)) } } ?: emptyList(),
             name = o.str("name") ?: "Computer",
             tracks = o.optJSONArray("tracks")?.let { a -> (0 until a.length()).map { WireTrack.from(a.getJSONObject(it)) } } ?: emptyList(),
             playlists = o.optJSONArray("playlists")?.let { a -> (0 until a.length()).map { WirePlaylist.from(a.getJSONObject(it)) } } ?: emptyList(),

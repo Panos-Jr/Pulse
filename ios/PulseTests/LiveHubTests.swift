@@ -35,6 +35,24 @@ final class LiveHubTests: XCTestCase {
         do { _ = try await pub.manifest(); XCTFail("unauthenticated manifest") } catch let e as SyncError { XCTAssertEqual(e.status, 401) }
         let api = SyncAPI(host: "127.0.0.1", port: port, token: token)
 
+        // verify: the hub proves it holds our pairing; a token it doesn't know gets nothing
+        let verified = try await pub.verify(token: token)
+        XCTAssertEqual(verified, computer)
+        do { _ = try await pub.verify(token: "not-a-real-token"); XCTFail("unknown device verified") }
+        catch let e as SyncError { XCTAssertEqual(e.status, 404) }
+
+        // alternative addresses: paired address is dead (e.g. home IP while out), a typed one works
+        let suite = UserDefaults(suiteName: "live-hub-\(UUID().uuidString)")!
+        suite.set(try JSONEncoder().encode(SyncManager.Pairing(host: "127.0.0.1", port: 9, computer: computer)), forKey: "sync.pairing")
+        let manager = SyncManager(library: Library(root: root.appendingPathComponent("m")), defaults: suite, token: token)
+        XCTAssertFalse(manager.addAddress("not an address!"))
+        XCTAssertTrue(manager.addAddress("http://127.0.0.1:\(port)/"))
+        let connected = await manager.connect(force: true)
+        XCTAssertTrue(connected, "reached the computer through the added address")
+        XCTAssertEqual(manager.pairing?.port, port, "switched to the address that answered")
+        XCTAssertEqual(manager.pairing?.extra?.map(\.id), ["127.0.0.1:9"], "the old address stays as an alternative")
+        XCTAssertTrue(manager.canDownload)
+
         // first sync: 2 songs in, 1 out
         let r1 = try await SyncEngine(api: api, local: local).run()
         print("sync 1 with \(computer): \(r1.summary)")
@@ -50,6 +68,7 @@ final class LiveHubTests: XCTestCase {
         let myKey = try XCTUnwrap(lib.track(mineId)?.syncKey)
         let m = try await api.manifest()
         XCTAssertEqual(m.tracks.count, 3)
+        XCTAssertNotNil(m.addresses, "the computer lists its addresses for phones to learn")
         let up = try XCTUnwrap(m.tracks.first { $0.key == myKey })
         XCTAssertEqual(up.title, "Phone Song"); XCTAssertTrue(up.liked, "phone like reached the computer")
         XCTAssertEqual(m.playlists.first { $0.name == "On The Go" }?.keys, [myKey])

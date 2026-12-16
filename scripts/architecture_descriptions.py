@@ -598,5 +598,15 @@ D = {
 ('I/Views/ComputerView.swift','status'): 'Connection dot, last sync result/progress and Sync now / Stop.',
 ('I/Views/ComputerView.swift','icon'): 'Icon for a download state.',
 ('I/Views/ComputerView.swift','pair'): 'Parses the address (host[:port], http:// stripped) and pairs with the code.',
-
+('D/main/sync.js','verifyProof'): 'HMAC-SHA256 of `pulse-verify:<nonce>` keyed by the stored sha256(token): the answer only the real hub can give.',
+('A/sync/SyncPrefs.kt','addAddress'): 'Saves a typed address as an alternative (first in line).',
+('A/sync/SyncPrefs.kt','removeAddress'): 'Forgets an alternative address.',
+('A/sync/SyncRules.kt','hex'): 'Bytes → lowercase hex.',
+('A/sync/SyncRules.kt','sha256Hex'): 'SHA-256 of a string, as hex (the same as the hub\'s sha256()).',
+('A/ui/SyncScreen.kt','removeAddress'): 'Removes an alternative address and refreshes the list.',
+('A/ui/SyncScreen.kt','AddressDialog'): 'Dialog for typing an extra address (Tailscale IP/name or host:port).',
+('I/Sync/SyncManager.swift','save'): 'Stores the pairing (address list included) in UserDefaults.',
+('I/Sync/SyncManager.swift','removeAddress'): 'Forgets an alternative address.',
+('I/Sync/SyncRules.swift','sha256Hex'): 'SHA-256 of a string, as hex (the same as the hub\'s sha256()).',
+('I/Views/ComputerView.swift','addresses'): 'The Addresses list: the one in use, alternatives (swipe to remove) and "Add address".',
 }

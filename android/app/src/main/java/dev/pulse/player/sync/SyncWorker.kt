@@ -41,13 +41,15 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val prefs = SyncPrefs(app)
         val paired = prefs.paired ?: return Result.failure(workDataOf(KEY_ERROR to "Not paired with a computer"))
         runCatching { setForeground(info("Connecting to ${paired.name}…", 0, 0)) }
-        var api = SyncApi(paired.host, paired.port, paired.token)
-        // The computer's address can change (new Wi-Fi lease): look it up again by name if needed
-        if (runCatching { api.hello() }.isFailure) {
-            val found = Discovery.findOnce(app, paired.name)
-            if (found != null) { prefs.updateAddress(found.host, found.port); api = SyncApi(found.host, found.port, paired.token) }
-            else return fail(prefs, "Couldn't reach ${paired.name}. Is Pulse open on it, on the same Wi-Fi?")
-        }
+        // Try every known address at once (home IP, Tailscale, typed ones); if none answers, look the computer
+        // up by name on this Wi-Fi (its IP may have changed). Each must prove it's the paired computer first.
+        val current = Endpoint(paired.host, paired.port)
+        var hit = SyncConnect.find(listOf(current) + prefs.extra, paired.token, current)
+        if (hit == null) Discovery.findOnce(app, paired.name)?.let { f -> hit = SyncConnect.find(listOf(Endpoint(f.host, f.port, "lan")), paired.token, null) }
+        val (endpoint, name) = hit ?: return fail(prefs, "Couldn't reach ${paired.name} on any of its addresses. Is Pulse open on it? Away from home, add its Tailscale address in Sync with computer → Addresses.")
+        prefs.use(endpoint)
+        if (name.isNotBlank() && name != paired.name) prefs.save(endpoint.host, endpoint.port, paired.token, name)
+        val api = SyncApi(endpoint.host, endpoint.port, paired.token)
         return try {
             var last = 0L
             val r = SyncEngine(api, AndroidSyncLocal(app)).run { p ->
@@ -55,6 +57,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 val now = System.currentTimeMillis()
                 if (now - last > 400) { last = now; notify(info(p.phase, p.done, p.total)) }
             }
+            prefs.learn(r.addresses)
             prefs.lastSync = System.currentTimeMillis(); prefs.lastResult = r.summary()
             if (r.received > 0) LyricsWorker.enqueue(app, all = false)   // anything that arrived without lyrics
             Result.success(workDataOf(KEY_RESULT to r.summary()))

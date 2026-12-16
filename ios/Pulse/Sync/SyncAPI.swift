@@ -60,6 +60,16 @@ struct SyncAPI: Sendable {
         let r = try await post("pair", Body(code: code, device: device), timeout: 15, as: Res.self)
         return (r.token, r.name)
     }
+    /// Asks the computer to prove it holds this phone's pairing, without sending the token. Returns the computer's name.
+    func verify(token: String) async throws -> String {
+        struct Body: Encodable { let id: String; let nonce: String }
+        struct Res: Decodable { let name: String; let proof: String }
+        let nonce = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        var probe = self; probe.token = nil
+        let r = try await probe.post("verify", Body(id: SyncRules.deviceId(token: token), nonce: nonce), timeout: 5, as: Res.self)
+        guard r.proof == SyncRules.verifyProof(token: token, nonce: nonce) else { throw SyncError(message: "That isn't the computer this phone paired with", status: 0) }
+        return r.name
+    }
     func manifest() async throws -> Manifest { try await send(request("manifest", timeout: 120), as: Manifest.self) }
 
     /// Streams a song to a temp file (no memory spike for long mixes).

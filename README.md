@@ -35,6 +35,7 @@ A music player for Android, iPhone, Windows, macOS and Linux, with downloads fro
 **Wi-Fi sync**
 - Pair your phone and computer once with a 6-digit code. Songs, lyrics, liked songs and playlists then sync both ways over your local network, never through the internet.
 - The newest edit wins, playlist deletions sync, and song deletions never do.
+- Away from home: with [Tailscale](https://tailscale.com) on both devices, phones learn the computer's Tailscale address and use it automatically, or you can add any address by hand. The computer has to prove it's the one you paired with before a phone talks to it, so no new code is needed.
 
 **iPhone**
 - Library, player with lock-screen and Control Center controls, synced offline lyrics, liked songs, playlists and import from the Files app.

@@ -18,7 +18,7 @@ interface SyncLocal {
 }
 
 data class SyncProgress(val phase: String, val done: Int = 0, val total: Int = 0)
-data class SyncResult(val received: Int, val sent: Int, val playlists: Int, val failed: Int, val computer: String) {
+data class SyncResult(val received: Int, val sent: Int, val playlists: Int, val failed: Int, val computer: String, val addresses: List<Endpoint> = emptyList()) {
     fun summary() = buildString {
         if (received == 0 && sent == 0) append("Everything was already in sync") else {
             append(listOfNotNull(
@@ -80,6 +80,6 @@ class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
         val merged = api.merge(local.tracks(), local.playlists())
         local.applyMeta(merged.tracks)
         local.applyPlaylists(merged.playlists)
-        return SyncResult(got, sent, merged.playlists.count { it.deletedAt == null }, failed, remote.name)
+        return SyncResult(got, sent, merged.playlists.count { it.deletedAt == null }, failed, remote.name, remote.addresses)
     }
 }
