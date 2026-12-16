@@ -43,10 +43,10 @@ h1,h2,h3{font-family:'Space Grotesk',Inter,system-ui,sans-serif}
   <h1 style="position: relative; margin: 0 auto; max-width: 900px; font-size: clamp(44px, 7vw, 84px); line-height: 1.02; letter-spacing: -2.5px; font-weight: 700">Paste a link.<br>Keep the song.<br><span style="color: #9d8cff">Sing every word.</span></h1>
   <p style="position: relative; margin: 26px auto 0; max-width: 640px; font-size: 19px; color: #a9a9b8">Pulse turns YouTube, SoundCloud and Spotify links into a clean music library, with time-synced lyrics that work offline. Sleek on your desktop, snappy on your phone.</p>
   <div style="position: relative; display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 34px">
-    <a href="#download" style="display: inline-flex; align-items: center; gap: 10px; background: #9d8cff; color: #14102e; padding: 16px 28px; border-radius: 999px; font-weight: 700; text-decoration: none; font-size: 17px">
+    <a id="hero-dl" href="#download" style="display: inline-flex; align-items: center; gap: 10px; background: #9d8cff; color: #14102e; padding: 16px 28px; border-radius: 999px; font-weight: 700; text-decoration: none; font-size: 17px">
       <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>
-      Download for desktop</a>
-    <a href="#download" style="display: inline-flex; align-items: center; gap: 10px; background: #1e1e27; color: #f3f3f7; padding: 16px 28px; border-radius: 999px; font-weight: 700; text-decoration: none; font-size: 17px; border: 1px solid #2a2a36">Get the Android app</a>
+      <span id="hero-dl-label">Download for desktop</span></a>
+    <a id="hero-android" href="#download" style="display: inline-flex; align-items: center; gap: 10px; background: #1e1e27; color: #f3f3f7; padding: 16px 28px; border-radius: 999px; font-weight: 700; text-decoration: none; font-size: 17px; border: 1px solid #2a2a36">Get the Android app</a>
   </div>
   <p style="position: relative; margin: 18px 0 0; color: #8a8a99; font-size: 14px">Free · No account · Your files stay yours</p>
 
@@ -175,25 +175,26 @@ h1,h2,h3{font-family:'Space Grotesk',Inter,system-ui,sans-serif}
   <div style="margin-top: 40px; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px">
     <div style="padding: 26px; background: #15151c; border: 1px solid #22222c; border-radius: 20px; display: flex; flex-direction: column; gap: 10px">
       <h3 style="margin: 0; font-size: 22px">Windows</h3>
-      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">Windows 10 and 11, 64-bit. Installer or portable zip.</p>
-      <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="text-align: center; background: #9d8cff; color: #14102e; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download .exe</a>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">Windows 10 and 11, 64-bit.</p>
+      <a id="dl-win" href="https://github.com/Panos-Jr/Pulse/releases/download/v1.0.0/Pulse-Setup-1.0.0.exe" style="text-align: center; background: #9d8cff; color: #14102e; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download installer</a>
     </div>
     <div style="padding: 26px; background: #15151c; border: 1px solid #22222c; border-radius: 20px; display: flex; flex-direction: column; gap: 10px">
       <h3 style="margin: 0; font-size: 22px">macOS</h3>
       <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">Apple silicon and Intel. First launch: right-click → Open.</p>
-      <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="text-align: center; background: #9d8cff; color: #14102e; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download .dmg</a>
+      <a id="dl-mac" href="https://github.com/Panos-Jr/Pulse/releases/download/v1.0.0/Pulse-1.0.0-universal.dmg" style="text-align: center; background: #9d8cff; color: #14102e; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download .dmg</a>
     </div>
     <div style="padding: 26px; background: #15151c; border: 1px solid #22222c; border-radius: 20px; display: flex; flex-direction: column; gap: 10px">
       <h3 style="margin: 0; font-size: 22px">Linux</h3>
-      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">AppImage that runs anywhere, or a .deb for Debian and Ubuntu.</p>
-      <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="text-align: center; background: #9d8cff; color: #14102e; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download AppImage</a>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">Runs on most distributions. Make it executable, then open it.</p>
+      <a id="dl-linux" href="https://github.com/Panos-Jr/Pulse/releases/download/v1.0.0/Pulse-1.0.0-x86_64.AppImage" style="text-align: center; background: #9d8cff; color: #14102e; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download AppImage</a>
     </div>
     <div style="padding: 26px; background: #15151c; border: 1px solid #22222c; border-radius: 20px; display: flex; flex-direction: column; gap: 10px">
       <h3 style="margin: 0; font-size: 22px">Android</h3>
-      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">Android 8 and newer. Allow "Install unknown apps" when asked.</p>
-      <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="text-align: center; background: #f3f3f7; color: #0b0b0f; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download .apk</a>
+      <p style="margin: 0; color: #a9a9b8; font-size: 15px; flex: 1">Android 8 and newer. Allow “Install unknown apps” when asked.</p>
+      <a id="dl-android" href="https://github.com/Panos-Jr/Pulse/releases/download/v1.0.0/Pulse-android-arm64-v8a.apk" style="text-align: center; background: #f3f3f7; color: #0b0b0f; padding: 13px; border-radius: 999px; font-weight: 700; text-decoration: none">Download .apk</a>
     </div>
   </div>
+  <p style="margin: 26px 0 0; text-align: center; color: #a9a9b8; font-size: 15px">Download not working, or need another format (portable .zip, .deb, older phones)? Get everything from <a href="https://github.com/Panos-Jr/Pulse/releases/latest" style="color: #c9c0ff">GitHub Releases</a>.</p>
 </section>
 
 <!-- FAQ -->
@@ -226,5 +227,27 @@ h1,h2,h3{font-family:'Space Grotesk',Inter,system-ui,sans-serif}
   <a href="#top" style="color: #a9a9b8">Back to top ↑</a>
 </footer>
 </div>
+<script>
+// Buttons start on the v1.0.0 files; this upgrades them to the newest release and picks the visitor's platform.
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var ua = navigator.userAgent, os = /Android/i.test(ua) ? 'android' : /Mac/i.test(ua) && !/iPhone|iPad/.test(ua) ? 'mac' : /Win/i.test(ua) ? 'win' : /Linux/i.test(ua) ? 'linux' : null;
+  var names = { win: 'Windows', mac: 'Mac', linux: 'Linux' };
+  function hero() {
+    if (os === 'android') { $('hero-dl').href = $('dl-android').href; $('hero-dl-label').textContent = 'Download for Android'; $('hero-android').href = '#download'; $('hero-android').textContent = 'Get it for your computer'; }
+    else if (os && names[os]) { $('hero-dl').href = $('dl-' + os).href; $('hero-dl-label').textContent = 'Download for ' + names[os]; $('hero-android').href = $('dl-android').href; }
+  }
+  hero();
+  var rules = { 'dl-win': /^Pulse-Setup-.*\.exe$/, 'dl-mac': /universal\.dmg$/, 'dl-linux': /\.AppImage$/, 'dl-android': /arm64-v8a\.apk$/ };
+  fetch('https://api.github.com/repos/Panos-Jr/Pulse/releases/latest').then(function (r) { return r.ok ? r.json() : null; }).then(function (rel) {
+    if (!rel || !rel.assets) return;
+    Object.keys(rules).forEach(function (id) {
+      var a = rel.assets.filter(function (x) { return rules[id].test(x.name); })[0];
+      if (a && $(id)) $(id).href = a.browser_download_url;
+    });
+    hero();
+  }).catch(function () {});
+})();
+</script>
 </body>
 </html>
