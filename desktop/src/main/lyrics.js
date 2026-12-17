@@ -1,47 +1,14 @@
 'use strict';
-// LRCLIB (free, open, synced lyrics). Retries network errors; never marks "not found" on a failure.
+// Lyrics from LRCLIB (free, open, synced lyrics). Retries network errors; never marks "not found" on a failure.
 const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { norm } = require('./store');
 
-const BASE = 'https://lrclib.net/api';
-const UA = 'Pulse Desktop 1.0 (https://github.com/your-name/pulse)';
+const { findLyrics } = require('./lookup');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function get(url, attempts = 3) {
-  let last;
-  for (let i = 0; i < attempts; i++) {
-    if (i) await sleep(1000 * 2 ** (i - 1) + Math.random() * 400);
-    try {
-      const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
-      if (res.status === 404) return null;
-      if (res.ok) return await res.json();
-      last = new Error(`HTTP ${res.status}`);
-      if (res.status !== 429 && res.status < 500) throw last;
-    } catch (e) { last = e; if (/HTTP 4\d\d/.test(e.message) && !/429/.test(e.message)) throw e; }
-  }
-  throw last;
-}
-
-const pick = (o) => ({
-  synced: o.syncedLyrics || null,
-  plain: o.plainLyrics || (o.instrumental ? '♪ Instrumental ♪' : null),
-});
-
-async function find(title, artist, durationSec) {
-  if (artist) {
-    const q = new URLSearchParams({ track_name: title, artist_name: artist });
-    if (durationSec > 0) q.set('duration', String(durationSec));
-    const exact = await get(`${BASE}/get?${q}`);
-    if (exact && (exact.syncedLyrics || exact.plainLyrics || exact.instrumental)) return pick(exact);
-  }
-  const q = artist ? new URLSearchParams({ track_name: title, artist_name: artist }) : new URLSearchParams({ q: title });
-  const list = (await get(`${BASE}/search?${q}`)) || [];
-  const close = (o) => !durationSec || Math.abs((o.duration || 0) - durationSec) < 8;
-  const best = list.filter(close).sort((a, b) => (!!b.syncedLyrics - !!a.syncedLyrics))[0];
-  return best ? pick(best) : null;
-}
+/** Lyrics lookup (see lookup.js): exact match, then "Artist - Title" from the title, then title only with a matching length. */
+const find = (title, artist, durationSec) => findLyrics(title, artist, durationSec);
 
 class Lyrics extends EventEmitter {
   constructor(store) { super(); this.store = store; this.job = null; }

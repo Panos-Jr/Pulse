@@ -208,7 +208,7 @@ class PhoneHost(
         val tmp = local.tempFile("img")
         try {
             tmp.outputStream().use { r.body.copyTo(it) }
-            runBlocking { local.attachArt(key, tmp) }
+            runBlocking { local.attachArt(key, tmp, r.headers["x-pulse-art-at"]?.toLongOrNull() ?: 0) }
         } finally { tmp.delete() }
         send(out, 200, JSONObject().put("ok", true))
     }

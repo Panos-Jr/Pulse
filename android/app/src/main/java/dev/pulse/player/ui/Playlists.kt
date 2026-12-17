@@ -152,6 +152,7 @@ fun PlaylistScreen(vm: LibraryViewModel, id: String, padding: PaddingValues, onB
                 onRemoveFromPlaylist = { vm.removeFromPlaylist(id, t.id) },
                 onMoveUp = if (i > 0) ({ vm.movePlaylistItem(id, i, i - 1) }) else null,
                 onMoveDown = if (i < tracks.lastIndex) ({ vm.movePlaylistItem(id, i, i + 1) }) else null,
+                onCover = { vm.openCover(t) },
                 modifier = Modifier.animateItem(),
             )
         }

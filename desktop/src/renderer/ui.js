@@ -4,12 +4,12 @@ import { fmt } from './lrc.js';
 import {
   A, bump, call, api, player, usePosition, viewTracks, playlist, go, openMenu, closeAll, toast, ask, playIds,
   addDownload, newPlaylist, addToPlaylist, removeTracks, toggleLike, trackMenu, findLyrics, setLyricsOffset,
-  currentLineIndex, saveSettings, editTrack, EQ_PRESETS,
+  currentLineIndex, saveSettings, editTrack, EQ_PRESETS, changeArt, findMissingArt,
 } from './core.js';
 import { EQ_FREQS } from './player.js';
 
 const MAC = api.platform === 'darwin';
-const artUrl = (t) => (t?.art ? `pulse://art/${encodeURIComponent(t.id)}` : null);
+const artUrl = (t) => (t?.art ? `pulse://art/${encodeURIComponent(t.id)}?v=${t.artAt || 0}` : null);
 export const Art = ({ t, size, cls = '' }) => html`<div class=${`art ${cls}`} style=${size ? `width:${size}px;height:${size}px` : ''}>
   ${artUrl(t) ? html`<img src=${artUrl(t)} loading="lazy" draggable="false" />` : html`<${Icon} n="note" />`}</div>`;
 const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
@@ -332,6 +332,9 @@ export function SettingsView() {
     <h3 style="margin-top:28px">Appearance & behaviour</h3>
     <${Row} title="Accent colour from cover art" sub="The whole app tints to the song that's playing"><${Toggle} k="accentFromArt" /></${Row}>
     <${Row} title="Keep playing in the tray when closed" sub="Close button hides to the system tray"><${Toggle} k="closeToTray" /></${Row}>
+    <h3 style="margin-top:28px">Updates</h3>
+    <${UpdateRow} />
+    <${Row} title="Check for updates automatically" sub="When Pulse starts and every few hours. Nothing installs without your click."><${Toggle} k="autoUpdate" /></${Row}>
     <h3 style="margin-top:28px">Download engine</h3>
     <${Row} title="yt-dlp" sub=${`Version ${engine || '…'} · updates itself every 12 hours`}><button class="btn" onClick=${update}><${Icon} n="refresh" size="18" />Update now</button></${Row}>
     <${Row} title="App data" sub=${A.info.userData}><button class="btn" onClick=${() => call('open:dataDir')}>Open</button></${Row}>
@@ -339,6 +342,44 @@ export function SettingsView() {
     <div class="card" style="display:grid;grid-template-columns:1fr 1fr;gap:10px 30px">${keys.map(([k, d]) => html`<div style="display:flex;justify-content:space-between;gap:10px"><span class="dim">${d}</span><span class="kbd">${k}</span></div>`)}</div>
     <p class="dim" style="margin-top:24px;font-size:12px">Downloading from YouTube, SoundCloud or Spotify may break their terms. Use it for music you have the rights to.</p>
   </section>`;
+}
+
+// ── Updates ───────────────────────────────────────────────────
+const updateLabel = (u) => (u.kind === 'auto' ? 'Update & restart' : 'Download');
+const startUpdate = async () => {
+  const u = A.update;
+  if (u.kind !== 'auto') return call('update:open');
+  const r = await call('update:install');
+  if (r?.error) toast(r.error, 'error');
+};
+function UpdateRow() {
+  const u = A.update || {};
+  const sub = u.status === 'available' ? `Pulse ${u.version} is available (you have ${u.current})`
+    : u.status === 'checking' ? 'Checking…' : u.status === 'downloading' ? `Downloading ${Math.round((u.progress || 0) * 100)}%…`
+    : u.status === 'installing' ? 'Installing… Pulse will restart' : u.status === 'error' ? u.error
+    : u.status === 'current' ? `You're up to date (${u.current})` : `Version ${u.current || A.info.version}`;
+  return html`<${Row} title="Pulse" sub=${sub}>
+    ${u.status === 'available' ? html`<button class="btn primary" onClick=${startUpdate}><${Icon} n="download" size="18" />${updateLabel(u)}</button>`
+      : html`<button class="btn" disabled=${['checking', 'downloading', 'installing'].includes(u.status)} onClick=${() => call('update:check')}><${Icon} n="refresh" size="18" />Check now</button>`}
+  </${Row}>`;
+}
+/** A card above the player bar when a new version is out: what's new, and one click to install. */
+export function UpdateCard() {
+  const u = A.update;
+  if (!u || !['available', 'downloading', 'installing'].includes(u.status) || A.updateDismissed === u.version) return null;
+  const notes = (u.notes || '').split('\n').map((l) => l.replace(/^[-*•]\s*/, '').trim()).filter(Boolean).slice(0, 4);
+  return html`<div class="updatecard">
+    <div style="display:flex;align-items:center;gap:10px"><${Icon} n="sparkle" size="20" style="color:var(--accent)" />
+      <b style="flex:1">Pulse ${u.version} is here</b>
+      ${u.status === 'available' && html`<button class="iconbtn" title="Later" onClick=${() => { A.updateDismissed = u.version; bump(); }}><${Icon} n="close" size="16" /></button>`}</div>
+    ${notes.length > 0 && html`<ul>${notes.map((n) => html`<li>${n}</li>`)}</ul>`}
+    ${u.error && html`<div style="color:var(--danger, #ff7a7a);font-size:12px">${u.error}</div>`}
+    ${u.status === 'available' ? html`<div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn ghost" onClick=${() => call('open:url', 'https://github.com/Panos-Jr/Pulse/releases/latest')}>What's new</button>
+        <button class="btn primary" onClick=${startUpdate}><${Icon} n="download" size="18" />${updateLabel(u)}</button></div>`
+      : html`<div class="dim" style="font-size:12px">${u.status === 'installing' ? 'Installing… Pulse will restart by itself' : `Downloading ${Math.round((u.progress || 0) * 100)}%`}</div>
+        <div class="bar"><i style=${`width:${Math.round((u.progress || 0) * 100)}%`}></i></div>`}
+  </div>`;
 }
 
 // ── Phone sync (Settings) ─────────────────────────────────
@@ -555,8 +596,16 @@ export function Dialog() {
       <label>Lyrics — paste plain text, or synced LRC like <span class="kbd">[01:23.45] line</span></label><textarea spellcheck="false" ...${f('lyrics')} />
       <div class="actions"><button class="btn ghost" style="margin-right:auto" onClick=${() => { done(null); findLyrics(d.track.id); }}>Search lyrics online instead</button><button class="btn ghost" onClick=${() => done(null)}>Cancel</button><button class="btn primary" onClick=${() => done(form)}>Save</button></div>`;
   }
+  else if (d.type === 'artwork') {
+    body = html`<h3>Cover art</h3><p class="dim ellipsis" style="margin-top:-6px">${d.track.title} · ${d.track.artist}</p>
+      ${d.results == null ? html`<div class="empty" style="padding:30px"><div class="spin" style="width:30px;height:30px;border-width:3px"></div><div>Looking on Apple Music and Deezer…</div></div>`
+        : !d.results.length ? html`<div class="empty" style="padding:24px"><${Icon} n="image" /><div>${d.error || 'No covers found online for this song.'}</div><div class="dim" style="font-size:12px">Tip: fix the title and artist with “Edit info” first, then try again.</div></div>`
+        : html`<div class="artgrid">${d.results.map((r) => html`<button class="artpick" onClick=${() => done(r)} title=${`${r.artist} – ${r.title}${r.album ? ` (${r.album})` : ''} · ${r.source}`}>
+            <img src=${r.thumb || r.url} loading="lazy" /><span class="ellipsis">${r.album || r.title}</span><span class="dim ellipsis">${r.artist} · ${r.source}</span></button>`)}</div>`}
+      <div class="actions"><button class="btn ghost" style="margin-right:auto" onClick=${() => done('file')}><${Icon} n="folder" size="18" />Choose an image file…</button><button class="btn ghost" onClick=${() => done(null)}>Cancel</button></div>`;
+  }
   return html`<div class="scrim" onMouseDown=${(e) => e.target === e.currentTarget && done(d.type === 'confirm' ? false : null)} onKeyDown=${key}>
-    <div class=${`dialog ${d.type === 'edit' ? 'wide' : ''}`}>${body}</div></div>`;
+    <div class=${`dialog ${d.type === 'edit' || d.type === 'artwork' ? 'wide' : ''}`}>${body}</div></div>`;
 }
 
 // ── Command palette (Ctrl+K) ──────────────────────────────────
@@ -571,6 +620,8 @@ export function Palette() {
     ['Mini player', 'mini', () => call('win:mini', true)], ['New playlist', 'add', () => newPlaylist(), 'Ctrl+N'],
     ['Import folder…', 'folder', () => call('import:folder')], ['Import files…', 'import', () => call('import:files')],
     ['Find all missing lyrics', 'lyrics', () => { call('lyrics:fetchAll', true); toast('Finding lyrics in the background'); }],
+    ['Find all missing artwork', 'image', () => findMissingArt()],
+    ['Change cover art of this song', 'image', () => player.current && changeArt(player.current)],
     ['Open music folder', 'folder', () => call('open:musicDir')], ['Liked songs', 'heart', () => go({ name: 'liked' })],
     ['Insights', 'sparkle', () => go({ name: 'insights' })], ['Settings', 'settings', () => go({ name: 'settings' })],
     ['Sleep in 30 minutes', 'timer', () => { player.setSleep(30); toast('Sleep timer: 30 min'); }],

@@ -1,0 +1,14 @@
+[
+  { "title": "Silent Hill Townfall OST", "artist": "HYMN",
+    "withArtist": [["Silent Hill Townfall", "HYMN"]], "titleOnly": ["Silent Hill Townfall"] },
+  { "title": "Daft Punk - Get Lucky (Official Video) ft. Pharrell Williams", "artist": "DaftPunkVEVO",
+    "withArtist": [["Get Lucky", "Daft Punk"], ["Get Lucky", "DaftPunk"], ["Daft Punk - Get Lucky", "DaftPunk"]], "titleOnly": ["Get Lucky", "Daft Punk - Get Lucky"] },
+  { "title": "Blinding Lights", "artist": "The Weeknd - Topic",
+    "withArtist": [["Blinding Lights", "The Weeknd"]], "titleOnly": ["Blinding Lights"] },
+  { "title": "Bicycles [ Happy - Travel - Vlog ] | Free Music", "artist": "Scandinavianz",
+    "withArtist": [["Bicycles [ Happy - Travel - Vlog ]", "Scandinavianz"]], "titleOnly": ["Bicycles [ Happy - Travel - Vlog ]"] },
+  { "title": "Song Name (Lyrics)", "artist": "Unknown artist",
+    "withArtist": [], "titleOnly": ["Song Name"] },
+  { "title": "Mr. Brightside (Remastered 2015) [HD]", "artist": "The Killers Official",
+    "withArtist": [["Mr. Brightside", "The Killers"]], "titleOnly": ["Mr. Brightside"] }
+]

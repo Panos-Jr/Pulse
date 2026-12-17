@@ -53,6 +53,12 @@ interface TrackDao {
     @Query("UPDATE tracks SET plays = plays + 1 WHERE id = :id")
     suspend fun countPlay(id: String)
 
+    @Query("UPDATE tracks SET artworkPath = :path, artAt = :at WHERE id = :id")
+    suspend fun setArt(id: String, path: String?, at: Long)
+
+    @Query("SELECT * FROM tracks WHERE artworkPath IS NULL")
+    suspend fun withoutArt(): List<Track>
+
     @Query("UPDATE tracks SET syncKey = :key WHERE id = :id")
     suspend fun setSyncKey(id: String, key: String)
 
@@ -82,7 +88,7 @@ interface TrackDao {
     suspend fun deleteIds(ids: List<String>)
 }
 
-@Database(entities = [Track::class, Playlist::class], version = 3, exportSchema = false)
+@Database(entities = [Track::class, Playlist::class], version = 4, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun tracks(): TrackDao
 
@@ -101,9 +107,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v3 -> v4: cover-art change stamp. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_4_SQL.forEach(db::execSQL)
+            }
+        }
+
         fun build(ctx: Context) =
             Room.databaseBuilder(ctx, AppDatabase::class.java, "pulse.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }
@@ -137,4 +150,8 @@ val MIGRATION_2_3_SQL = listOf(
     "CREATE INDEX IF NOT EXISTS `index_tracks_uri` ON `tracks` (`uri`)",
     "CREATE TABLE IF NOT EXISTS `playlists` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `trackIds` TEXT NOT NULL, " +
         "`createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, PRIMARY KEY(`id`))",
+)
+
+val MIGRATION_3_4_SQL = listOf(
+    "ALTER TABLE `tracks` ADD COLUMN `artAt` INTEGER NOT NULL DEFAULT 0",
 )

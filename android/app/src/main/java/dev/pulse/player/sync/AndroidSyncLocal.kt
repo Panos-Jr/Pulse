@@ -8,6 +8,7 @@ import dev.pulse.player.data.Origin
 import dev.pulse.player.data.Playlist
 import dev.pulse.player.data.Track
 import dev.pulse.player.library.LocalNames
+import dev.pulse.player.library.Covers
 import dev.pulse.player.library.MusicStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -55,7 +56,7 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
     private fun Track.wire(key: String, size: Long, ext: String) = WireTrack(
         key = key, title = title, artist = artist, durationMs = durationMs, ext = ext, size = size,
         hasArt = artworkPath?.let { File(it).exists() } == true, liked = liked, likedAt = likedAt, plays = plays,
-        lyricsSynced = lyricsSynced, lyricsPlain = lyricsPlain, lyricsOffsetMs = lyricsOffsetMs, lyricsAt = lyricsAt,
+        lyricsSynced = lyricsSynced, lyricsPlain = lyricsPlain, lyricsOffsetMs = lyricsOffsetMs, lyricsAt = lyricsAt, artAt = artAt,
     )
 
     override suspend fun tracks(): List<WireTrack> = withContext(Dispatchers.IO) {
@@ -95,7 +96,7 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
 
     override suspend fun saveIncoming(t: WireTrack, audio: File, art: File?) = withContext(Dispatchers.IO) {
         val id = SyncRules.idForKey(t.key)
-        val artFile = art?.let { a -> File(app.importer.artDir, "$id.img").also { a.copyTo(it, overwrite = true) } }
+        val artFile = art?.let { a -> File(app.importer.artDir, "${Covers.safe(id)}-${t.artAt}.img").also { a.copyTo(it, overwrite = true) } }
         val published = MusicStore.publish(app, audio, t.artist, t.title)
         val uri = published ?: run {   // couldn't reach Music/Pulse: keep a private copy
             val keep = File(app.getExternalFilesDir(null), "library/${LocalNames.fileName(t.artist, t.title, t.ext)}").apply { parentFile?.mkdirs() }
@@ -107,6 +108,7 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
             liked = t.liked, likedAt = t.likedAt, plays = t.plays,
             lyricsSynced = t.lyricsSynced, lyricsPlain = t.lyricsPlain, lyricsOffsetMs = t.lyricsOffsetMs, lyricsAt = t.lyricsAt,
             lyricsState = if (t.lyricsSynced != null || t.lyricsPlain != null) LyricsState.FOUND else LyricsState.NOT_FETCHED,
+            artAt = t.artAt,
         )
         dao.upsert(track)
         keyToTrack[t.key] = track; idToKey[id] = t.key
@@ -115,11 +117,11 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
     /** Sync key of a library song (after tracks() ran). */
     fun keyOf(id: String): String? = idToKey[id]
 
-    override suspend fun attachArt(key: String, art: File) = withContext(Dispatchers.IO) {
+    override suspend fun attachArt(key: String, art: File, artAt: Long): Unit = withContext(Dispatchers.IO) {
         val t = keyToTrack[key] ?: return@withContext
-        val dest = File(app.importer.artDir, "${t.id}.img").also { art.copyTo(it, overwrite = true) }
-        val updated = t.copy(artworkPath = dest.absolutePath)
-        dao.upsert(updated); keyToTrack[key] = updated
+        val hasArt = t.artworkPath?.let { File(it).exists() } == true
+        if (hasArt && artAt in 1..t.artAt) return@withContext   // ours is as new or newer
+        if (Covers(app).set(t, art.readBytes(), artAt)) keyToTrack[key] = t.copy(artAt = artAt)
     }
 
     override suspend fun applyMeta(merged: List<WireTrack>) = withContext(Dispatchers.IO) {

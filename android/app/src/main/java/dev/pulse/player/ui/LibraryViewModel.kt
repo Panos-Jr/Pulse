@@ -17,6 +17,9 @@ import dev.pulse.player.data.Track
 import dev.pulse.player.library.MusicStore
 import dev.pulse.player.lyrics.LyricsRepository
 import dev.pulse.player.lyrics.LyricsWorker
+import dev.pulse.player.lyrics.Lookup
+import dev.pulse.player.library.Covers
+import dev.pulse.player.update.Updater
 import android.net.Uri
 import dev.pulse.player.download.DownloadWorker
 import dev.pulse.player.download.LinkResolver
@@ -61,6 +64,67 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val lyricsBusy = MutableStateFlow<Set<String>>(emptySet())
     val bulkLyrics = MutableStateFlow<String?>(null)
+
+    // ── updates ──
+    val updater by lazy { Updater(pulse) }
+    fun checkForUpdate(force: Boolean = false) { viewModelScope.launch { updater.check(force) } }
+    fun installUpdate() {
+        if (!updater.canInstall()) { messages.tryEmit("Allow Pulse to install updates, then tap Update again"); updater.openInstallPermission(); return }
+        viewModelScope.launch { updater.install() }
+    }
+
+    // ── .lrc files in Music/Pulse ──
+    val lrcEnabled = MutableStateFlow(pulse.importer.lrcFiles.enabled)
+    fun grantLrc(tree: android.net.Uri?) {
+        if (tree == null) return
+        if (!pulse.importer.lrcFiles.grant(tree)) { messages.tryEmit("Pick the Music/Pulse folder so the .lrc files sit next to your songs"); return }
+        lrcEnabled.value = true
+        viewModelScope.launch {
+            val r = pulse.importer.lrcFiles.sync()
+            messages.tryEmit("Lyrics are kept as .lrc files now · ${r.written} saved" + if (r.read > 0) ", ${r.read} read back" else "")
+        }
+    }
+    fun stopLrc() { pulse.importer.lrcFiles.forget(); lrcEnabled.value = false; messages.tryEmit("Pulse no longer writes .lrc files") }
+
+    // ── cover art ──
+    private val covers by lazy { Covers(pulse) }
+    /** The song whose cover picker is open, and what was found online for it (null = still searching). */
+    val coverFor = MutableStateFlow<Track?>(null)
+    val coverResults = MutableStateFlow<List<Lookup.Cover>?>(null)
+    val bulkCovers = MutableStateFlow<String?>(null)
+
+    fun openCover(t: Track) {
+        coverFor.value = t; coverResults.value = null
+        viewModelScope.launch {
+            coverResults.value = runCatching { covers.search(t) }.getOrDefault(emptyList())
+        }
+    }
+    fun closeCover() { coverFor.value = null; coverResults.value = null }
+    fun applyCover(url: String) {
+        val t = coverFor.value ?: return; closeCover()
+        viewModelScope.launch {
+            val ok = runCatching { covers.apply(t, url) }.getOrDefault(false)
+            messages.tryEmit(if (ok) "Cover art updated" else "Couldn't use that image")
+        }
+    }
+    fun pickCover(uri: android.net.Uri?) {
+        val t = coverFor.value ?: return; closeCover()
+        if (uri == null) return
+        viewModelScope.launch {
+            val ok = runCatching { covers.fromUri(t, uri) }.getOrDefault(false)
+            messages.tryEmit(if (ok) "Cover art updated" else "That isn't a JPEG, PNG or WebP image")
+        }
+    }
+    fun findMissingCovers() {
+        if (bulkCovers.value != null) return
+        bulkCovers.value = "Covers…"
+        viewModelScope.launch {
+            val r = covers.findMissing { d, n -> bulkCovers.value = "Covers $d/$n" }
+            bulkCovers.value = null
+            messages.tryEmit(if (r.found + r.notFound + r.failed == 0) "Every song already has cover art"
+                else listOfNotNull("Covers: ${r.found} found", r.notFound.takeIf { it > 0 }?.let { "$it not online" }, r.failed.takeIf { it > 0 }?.let { "$it failed" }).joinToString(" · "))
+        }
+    }
 
     private val allTracks = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -201,6 +265,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val r = pulse.lyrics.fetch(t)
             lyricsBusy.update { it - t.id }
+            if (r == LyricsRepository.Outcome.FOUND) pulse.db.tracks().get(t.id)?.let { runCatching { pulse.importer.lrcFiles.write(it) } }
             messages.tryEmit(
                 when (r) {
                     LyricsRepository.Outcome.FOUND -> "Lyrics saved for offline"

@@ -10,6 +10,8 @@ const P = require('./parse');
 const { Store, norm } = require('./store');
 const { Engine } = require('./engine');
 const { Lyrics } = require('./lyrics');
+const { Artwork } = require('./artwork');
+const { Updater } = require('./updater');
 const { Importer } = require('./importer');
 const { Downloader, search } = require('./downloader');
 const { SyncServer } = require('./sync');
@@ -25,7 +27,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 const MAC = process.platform === 'darwin';
 const R = (...p) => path.join(__dirname, '..', ...p);
 const ICON = path.join(__dirname, '..', '..', 'build', 'icon.png');
-let store, engine, lyrics, importer, downloader, sync;
+let store, engine, lyrics, artwork, importer, downloader, sync, updater;
 let main = null; let mini = null; let overlay = null; let tray = null;
 let quitting = false;
 let player = { title: '', artist: '', playing: false, line: '', next: '' };
@@ -223,6 +225,17 @@ function ipc() {
 
   // lyrics
   h('lyrics:fetch', (id) => lyrics.fetch(id));
+  h('art:search', (id) => artwork.search(id));
+  h('art:apply', (id, url) => artwork.apply(id, url));
+  h('art:file', async (id) => {
+    const r = await dialog.showOpenDialog(main, { title: 'Choose cover art', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp'] }] });
+    return r.canceled ? false : artwork.fromFile(id, r.filePaths[0]);
+  });
+  h('update:check', () => updater.check());
+  h('update:install', () => updater.install());
+  h('update:state', () => updater.state);
+  h('update:open', () => shell.openExternal(updater.state.downloadUrl || 'https://github.com/Panos-Jr/Pulse/releases/latest'));
+  h('art:findMissing', () => { artwork.findMissing().catch(() => {}); return true; });
   h('lyrics:fetchAll', (all) => { lyrics.fetchMany({ all }).catch(() => {}); return true; });
   h('lyrics:job', () => lyrics.job && { ...lyrics.job, promise: undefined });
 
@@ -245,6 +258,8 @@ function ipc() {
     store.setSettings(patch);
     if (patch.musicDir && patch.musicDir !== before) { importer.watch(); importer.rescan({ quiet: true }); }
     if (patch.overlay) applyOverlayLock();
+    if (patch.autoUpdate === true) updater.schedule();
+    if (patch.autoUpdate === false) clearInterval(updater.timer);
     updateTray();
     return store.settings;
   });
@@ -304,6 +319,7 @@ app.whenReady().then(() => {
   store = new Store(path.join(userData, 'library.json'));
   engine = new Engine(store);
   lyrics = new Lyrics(store);
+  artwork = new Artwork(store, artDir);
   importer = new Importer(store, artDir);
   downloader = new Downloader({ store, engine, lyrics, artDir });
   sync = new SyncServer({
@@ -324,6 +340,11 @@ app.whenReady().then(() => {
   importer.on('status', (s) => send('import:status', s));
   importer.on('added', (ids) => { if (store.settings.autoLyrics) lyrics.fetchMany({ ids: ids.filter((id) => store.track(id)?.lyricsState === 0) }).catch(() => {}); });
   lyrics.on('job', (j) => send('lyrics:job', j));
+  artwork.on('job', (j) => send('art:job', j));
+  updater = new Updater({ version: app.getVersion(), quit: () => { quitting = true; app.quit(); } });
+  updater.on('state', (st) => send('update', st));
+  updater.on('open', (u) => shell.openExternal(u));
+  if (store.settings.autoUpdate && app.isPackaged && !process.env.PULSE_USER_DATA) updater.schedule();
 
   ipc();
   createMain();

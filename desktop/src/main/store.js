@@ -11,6 +11,7 @@ const DEFAULT_SETTINGS = () => ({
   closeToTray: true,
   autoLyrics: true,
   writeLrc: true,
+  autoUpdate: true,
   accentFromArt: true,
   volume: 0.8,
   speed: 1,

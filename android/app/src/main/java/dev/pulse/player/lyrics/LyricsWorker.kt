@@ -65,6 +65,7 @@ class LyricsWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             }
         }
         val out = workDataOf(KEY_FOUND to s.found, KEY_NOT_FOUND to s.notFound, KEY_FAILED to s.failed)
+        if (s.found > 0) runCatching { app.importer.lrcFiles.sync() }   // keep the .lrc files in Music/Pulse up to date
         return if (s.failed > 0 && runAttemptCount < 4) Result.retry() else Result.success(out)
     }
 

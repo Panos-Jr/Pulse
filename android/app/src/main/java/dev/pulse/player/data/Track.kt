@@ -1,5 +1,6 @@
 package dev.pulse.player.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -41,6 +42,8 @@ data class Track(
     val lyricsAt: Long = 0,
     val lyricsOffsetMs: Long = 0,
     val syncKey: String? = null,        // identity shared with the desktop app (see SyncRules)
+    // v4: when the cover was last changed by you (found online or picked); sync keeps the newest cover
+    @ColumnInfo(defaultValue = "0") val artAt: Long = 0,
 )
 
 /** A playlist. trackIds is newline-separated; a deleted playlist stays as a tombstone (deletedAt) so sync can pass the deletion on. */

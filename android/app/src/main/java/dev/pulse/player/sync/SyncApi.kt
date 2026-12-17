@@ -85,8 +85,10 @@ class SyncApi(val host: String, val port: Int, private val token: String? = null
         json()
     }
 
-    fun uploadArt(key: String, bytes: ByteArray, mime: String) = open("art/${enc(key)}", "PUT").run {
+    /** artAt: when this cover was chosen (the other side keeps whichever is newest). */
+    fun uploadArt(key: String, bytes: ByteArray, mime: String, artAt: Long = 0) = open("art/${enc(key)}", "PUT").run {
         doOutput = true; setRequestProperty("Content-Type", mime); setFixedLengthStreamingMode(bytes.size)
+        if (artAt > 0) setRequestProperty("X-Pulse-Art-At", artAt.toString())
         outputStream.use { it.write(bytes) }
         json()
     }

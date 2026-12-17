@@ -138,7 +138,7 @@ export function broadcast(force = false) {
   lastLine = i; lastSent = Date.now();
   const L = A.lyrics.lines;
   api.sendState({
-    id: t?.id || null, title: t?.title || '', artist: t?.artist || '', art: t?.art ? `pulse://art/${encodeURIComponent(t.id)}` : null,
+    id: t?.id || null, title: t?.title || '', artist: t?.artist || '', art: t?.art ? `pulse://art/${encodeURIComponent(t.id)}?v=${t.artAt || 0}` : null,
     playing: !a.paused, position: pos, duration: (a.duration || 0) * 1000, liked: !!t?.liked, accent: A.accent,
     line: i >= 0 ? L[i]?.text : (L[0] ? '' : A.lyrics.plain ? '' : ''), next: L[i + 1]?.text || '', hasSynced: L.length > 0,
     lineStart: i >= 0 ? L[i].t : 0, lineEnd: L[i + 1]?.t ?? (a.duration || 0) * 1000,
@@ -151,9 +151,9 @@ const accentCache = new Map();
 export async function applyAccent(id) {
   const t = A.byId.get(id);
   if (!A.lib.settings.accentFromArt || !t?.art) return setAccent(null);
-  if (accentCache.has(id)) return setAccent(accentCache.get(id));
+  if (accentCache.has(`${id}:${t.artAt || 0}`)) return setAccent(accentCache.get(`${id}:${t.artAt || 0}`));
   const img = new Image(); img.crossOrigin = 'anonymous';
-  img.src = `pulse://art/${encodeURIComponent(id)}`;
+  img.src = `pulse://art/${encodeURIComponent(id)}?v=${t.artAt || 0}`;
   try { await img.decode(); } catch { return setAccent(null); }
   const c = document.createElement('canvas'); c.width = c.height = 24;
   const g = c.getContext('2d'); g.drawImage(img, 0, 0, 24, 24);
@@ -229,6 +229,23 @@ export async function removeTracks(ids) {
   if (ok) { await call('tracks:remove', ids); A.sel = new Set(); toast(`Removed ${ids.length} song${ids.length === 1 ? '' : 's'}`); }
 }
 export const toggleLike = (id) => { const t = A.byId.get(id); if (t) call('track:update', id, { liked: !t.liked }); };
+/** Cover art picker: online matches (Apple Music, Deezer) or your own image. */
+export async function changeArt(id) {
+  const t = A.byId.get(id);
+  if (!t) return;
+  const d = { type: 'artwork', track: t, results: null, error: null };
+  const p = ask(d);
+  call('art:search', id).then((r) => { if (A.dialog === d || A.dialog?.track?.id === id) { A.dialog.results = r; bump(); } })
+    .catch((e) => { if (A.dialog?.track?.id === id) { A.dialog.error = String(e.message || e); A.dialog.results = []; bump(); } });
+  const choice = await p;
+  if (!choice) return;
+  try {
+    if (choice === 'file') { if (await call('art:file', id)) toast('Cover art updated'); }
+    else { await call('art:apply', id, choice.url); toast('Cover art updated'); }
+  } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error'); }
+}
+export function findMissingArt() { call('art:findMissing'); toast('Finding artwork in the background'); }
+
 export async function editTrack(id) {
   const t = A.byId.get(id); if (!t) return;
   const ly = await call('track:lyrics', id);
@@ -262,12 +279,14 @@ export function trackMenu(ids, { inPlaylist } = {}) {
       { label: one.liked ? 'Unlike' : 'Like', icon: one.liked ? 'heart' : 'heartO', onClick: () => toggleLike(one.id) },
       { label: one.hasLyrics ? 'Re-download lyrics' : 'Find lyrics', icon: 'lyrics', onClick: () => findLyrics(one.id) },
       { label: 'Edit info & lyrics…', icon: 'edit', onClick: () => editTrack(one.id) },
+      { label: one.art ? 'Change cover art…' : 'Find cover art…', icon: 'image', onClick: () => changeArt(one.id) },
       { label: 'More by this artist', icon: 'search', onClick: () => go({ name: 'artist', id: one.artist }) },
       { label: process.platform === 'darwin' ? 'Show in Finder' : 'Show in folder', icon: 'folder', onClick: () => call('track:reveal', one.id) },
     );
     if (one.sourceUrl) items.push({ label: 'Open source page', icon: 'link', onClick: () => call('open:url', one.sourceUrl) });
   } else {
     items.push({ label: `Find lyrics for ${ids.length} songs`, icon: 'lyrics', onClick: () => { call('lyrics:fetchAll', false); toast('Finding lyrics in the background'); } });
+    items.push({ label: 'Find missing artwork', icon: 'image', onClick: findMissingArt });
   }
   items.push({ sep: true });
   if (inPlaylist) items.push({ label: 'Remove from this playlist', icon: 'minus', onClick: () => call('playlist:update', inPlaylist.id, { trackIds: inPlaylist.trackIds.filter((x) => !ids.includes(x)) }) });

@@ -1,0 +1,25 @@
+# Changelog
+
+Each section is shown in the apps' update prompt and on the release page.
+
+## 1.3.0
+- Cover art: find it online (Apple Music, Deezer) or choose your own image, on every app; changes sync
+- Lyrics and covers are found even when the uploader isn't the artist (title-only search, matched by length)
+- Updates: Pulse checks for new versions; desktop installs with one click, Android downloads and installs the new version
+- Phones scan the Pulse folder when they open and keep lyrics as .lrc files next to the songs
+- Bigger, easier "back to full player" button in the mini player
+
+## 1.2.0
+- Pair a phone with several computers; "Sync all" makes them all match
+- Phone to phone: merge two phones, or send a selection (iPhone and Android)
+- Full-screen player fits any window size
+
+## 1.1.1
+- Alternative addresses (Tailscale) with a challenge–response check
+- iPhone full-screen player fix for large cover art
+
+## 1.1.0
+- Pulse for iPhone (sideload with Sideloadly); downloads run on your computer
+
+## 1.0.0
+- First release: desktop, Android, Wi-Fi sync, synced lyrics

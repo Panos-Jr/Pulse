@@ -2,7 +2,7 @@ import { html, render } from '../../node_modules/htm/preact/standalone.module.js
 import { A, bump, call, api, player, useApp, setLibrary, go, closeAll, toast, addDownload, newPlaylist, removeTracks, viewTracks, playIds } from './core.js';
 import {
   TitleBar, Sidebar, ListView, SearchView, DownloadsView, InsightsView, SettingsView, PlayerBar, EqPopover, NowPlaying,
-  QueuePanel, ContextMenu, Dialog, Palette, Toasts,
+  QueuePanel, ContextMenu, Dialog, Palette, Toasts, UpdateCard,
 } from './ui.js';
 
 function App() {
@@ -20,6 +20,7 @@ function App() {
     ${A.palette && html`<${Palette} />`}
     ${A.dialog && html`<${Dialog} key=${A.dialog.type + (A.dialog.title || '')} />`}
     ${A.dragging && html`<div class="dropzone"><div>Drop to add<small>Music files & folders are imported · links are downloaded</small></div></div>`}
+    <${UpdateCard} />
     <${Toasts} />`;
 }
 
@@ -36,6 +37,7 @@ function App() {
   A.info = await call('app:info');
   A.overlayVisible = (await call('overlay:state')).visible;
   A.sync = await call('sync:status');
+  A.update = await call('update:state');
   render(html`<${App} />`, document.getElementById('app'));
 })();
 
@@ -47,8 +49,13 @@ api.on('lyrics:job', (j) => {
   A.lyricsJob = j; bump();
   if (j.finished && j.total > 1) toast([`Lyrics: ${j.found} found`, j.notFound && `${j.notFound} not online`, j.failed && `${j.failed} failed (network)`].filter(Boolean).join(' · '));
 });
+api.on('art:job', (j) => {
+  A.artJob = j.finished ? null : j; bump();
+  if (j.finished) toast(j.total ? [`Artwork: ${j.found} found`, j.notFound && `${j.notFound} not online`, j.failed && `${j.failed} failed`].filter(Boolean).join(' · ') : 'Every song already has artwork');
+});
 api.on('toast', (t) => toast(t.text, t.kind));
 api.on('sync:status', (s) => { A.sync = s; bump(); });
+api.on('update', (u) => { A.update = u; bump(); });
 api.on('overlay:visible', (v) => { A.overlayVisible = v; bump(); });
 api.on('player:command', (c) => {
   if (c === 'toggle') player.toggle(); else if (c === 'next') player.next(); else if (c === 'prev') player.prev();

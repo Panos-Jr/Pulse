@@ -9,13 +9,15 @@ data class WireTrack(
     val durationMs: Long = 0, val ext: String = "m4a", val size: Long = 0, val hasArt: Boolean = false,
     val liked: Boolean = false, val likedAt: Long = 0, val plays: Int = 0,
     val lyricsSynced: String? = null, val lyricsPlain: String? = null, val lyricsOffsetMs: Long = 0, val lyricsAt: Long = 0,
+    /** When the cover was last changed by hand or found online (0 = never); the newest cover wins in a sync. */
+    val artAt: Long = 0,
 ) {
     fun toJson() = JSONObject().apply {
         put("key", key); put("title", title); put("artist", artist); put("album", album ?: JSONObject.NULL)
         put("durationMs", durationMs); put("ext", ext); put("size", size); put("hasArt", hasArt)
         put("liked", liked); put("likedAt", likedAt); put("plays", plays)
         put("lyricsSynced", lyricsSynced ?: JSONObject.NULL); put("lyricsPlain", lyricsPlain ?: JSONObject.NULL)
-        put("lyricsOffsetMs", lyricsOffsetMs); put("lyricsAt", lyricsAt)
+        put("lyricsOffsetMs", lyricsOffsetMs); put("lyricsAt", lyricsAt); put("artAt", artAt)
     }
     companion object {
         fun from(o: JSONObject) = WireTrack(
@@ -23,7 +25,7 @@ data class WireTrack(
             album = o.str("album"), durationMs = o.optLong("durationMs"), ext = o.str("ext") ?: "m4a", size = o.optLong("size"),
             hasArt = o.optBoolean("hasArt"), liked = o.optBoolean("liked"), likedAt = o.optLong("likedAt"), plays = o.optInt("plays"),
             lyricsSynced = o.str("lyricsSynced"), lyricsPlain = o.str("lyricsPlain"),
-            lyricsOffsetMs = o.optLong("lyricsOffsetMs"), lyricsAt = o.optLong("lyricsAt"),
+            lyricsOffsetMs = o.optLong("lyricsOffsetMs"), lyricsAt = o.optLong("lyricsAt"), artAt = o.optLong("artAt"),
         )
     }
 }

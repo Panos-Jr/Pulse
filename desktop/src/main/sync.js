@@ -12,6 +12,7 @@ const { pipeline } = require('node:stream/promises');
 const P = require('./parse');
 const S = require('./syncCore');
 
+const sniffImage = (b) => (b[0] === 0xff && b[1] === 0xd8 ? 'jpg' : b[0] === 0x89 && b[1] === 0x50 ? 'png' : b.slice(8, 12).toString() === 'WEBP' ? 'webp' : null);
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 /** Non-secret id a phone derives from its token: first 32 hex of sha256(sha256(token)). */
 const deviceIdFor = (tokenHash) => sha256(tokenHash).slice(0, 32);
@@ -187,7 +188,7 @@ class SyncServer extends EventEmitter {
   wireTrack(key, t) {
     let size = 0; try { size = fs.statSync(t.path).size; } catch {}
     return {
-      key, title: t.title, artist: t.artist, album: t.album || null, durationMs: t.durationMs || 0, ext: P.ext(t.path), size, hasArt: !!t.art,
+      key, title: t.title, artist: t.artist, album: t.album || null, durationMs: t.durationMs || 0, ext: P.ext(t.path), size, hasArt: !!t.art, artAt: t.artAt || 0,
       liked: !!t.liked, likedAt: t.likedAt || 0, plays: t.plays || 0,
       lyricsSynced: t.lyricsSynced || null, lyricsPlain: t.lyricsPlain || null, lyricsOffsetMs: t.lyricsOffsetMs || 0, lyricsAt: t.lyricsAt || 0,
     };
@@ -235,13 +236,22 @@ class SyncServer extends EventEmitter {
     return this.send(res, 200, { ok: true });
   }
 
+  /** A phone sends cover art: for a song it just uploaded, or a cover it changed (X-Pulse-Art-At = when). */
   async receiveArt(req, res, key) {
     const t = this.byKey().get(key);
     if (!t) { req.resume(); return this.fail(res, 404, 'Unknown song'); }
-    const ext = /png/.test(req.headers['content-type'] || '') ? 'png' : /webp/.test(req.headers['content-type'] || '') ? 'webp' : 'jpg';
-    const file = path.join(this.artDir, `${t.id}.${ext}`);
-    await pipeline(req, fs.createWriteStream(file));
-    this.store.patch(t.id, { art: file });
+    const artAt = Math.max(0, Math.min(Number(req.headers['x-pulse-art-at']) || 0, Date.now() + 60_000));
+    if (t.art && artAt && artAt <= (t.artAt || 0)) { req.resume(); return this.send(res, 200, { ok: true, kept: true }); }   // ours is newer
+    const chunks = []; let size = 0;
+    for await (const c of req) { size += c.length; if (size > 15 * 1024 * 1024) return this.fail(res, 413, 'Image too large'); chunks.push(c); }
+    const buf = Buffer.concat(chunks);
+    const ext = sniffImage(buf);
+    if (!ext) return this.fail(res, 400, 'Not an image');
+    const file = path.join(this.artDir, `${t.id.replace(/[^\w-]/g, '_')}-${artAt || Date.now()}.${ext}`);
+    await fsp.writeFile(file, buf);
+    const old = t.art;
+    this.store.patch(t.id, { art: file, artAt });
+    if (old && old !== file && path.dirname(path.resolve(old)) === path.resolve(this.artDir)) fsp.rm(old, { force: true }).catch(() => {});
     return this.send(res, 200, { ok: true });
   }
 

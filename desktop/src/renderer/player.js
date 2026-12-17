@@ -198,7 +198,7 @@ export class Player {
     const set = (artwork) => { if (this.current === t.id) ms.metadata = new MediaMetadata({ title: t.title, artist: t.artist, album: t.album || '', artwork }); };
     set([]);
     if (!t.art) return;
-    fetch(`pulse://art/${encodeURIComponent(t.id)}`).then((r) => r.blob()).then((b) => {
+    fetch(`pulse://art/${encodeURIComponent(t.id)}?v=${t.artAt || 0}`).then((r) => r.blob()).then((b) => {
       if (this._artUrl) URL.revokeObjectURL(this._artUrl);
       this._artUrl = URL.createObjectURL(b);
       set([{ src: this._artUrl, sizes: '512x512', type: b.type || 'image/jpeg' }]);

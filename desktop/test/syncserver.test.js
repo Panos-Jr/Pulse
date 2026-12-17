@@ -104,3 +104,23 @@ test('verify proves the hub knows the token without the phone sending it', async
     console.log('vector', JSON.stringify({ token: 'abc', id: deviceIdFor(sha('abc')), nonce: '0123456789abcdef', proof: verifyProof(sha('abc'), '0123456789abcdef') }));
   } finally { await sync.stop(); }
 });
+
+test('cover art changes travel with artAt: newer replaces, older is ignored', async () => {
+  const { sync, store, base } = await hub();
+  try {
+    const { code } = sync.startPairing();
+    const { token } = await fetch(`${base}/pair`, { method: 'POST', body: JSON.stringify({ code, device: 'p' }) }).then(j);
+    const auth = { Authorization: `Bearer ${token}` };
+    const png = (n) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(30, n)]);
+    let r = await fetch(`${base}/art/Youtube_a`, { method: 'PUT', headers: { ...auth, 'Content-Type': 'image/png', 'X-Pulse-Art-At': '5000' }, body: png(1) }).then(j);
+    assert.ok(r.ok && !r.kept);
+    assert.equal(store.track('Youtube_a').artAt, 5000);
+    let m = await fetch(`${base}/manifest`, { headers: auth }).then(j);
+    assert.equal(m.tracks[0].artAt, 5000); assert.equal(m.tracks[0].hasArt, true);
+    r = await fetch(`${base}/art/Youtube_a`, { method: 'PUT', headers: { ...auth, 'X-Pulse-Art-At': '4000' }, body: png(2) }).then(j);
+    assert.ok(r.kept, 'an older cover does not replace a newer one');
+    const got = Buffer.from(await (await fetch(`${base}/art/Youtube_a`, { headers: auth })).arrayBuffer());
+    assert.deepEqual(got, png(1));
+    assert.equal((await fetch(`${base}/art/Youtube_a`, { method: 'PUT', headers: { ...auth, 'X-Pulse-Art-At': '9000' }, body: Buffer.from('<html>') })).status, 400);
+  } finally { await sync.stop(); }
+});

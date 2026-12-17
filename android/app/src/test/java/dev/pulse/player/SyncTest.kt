@@ -57,11 +57,19 @@ class FakePhone(dir: File) : SyncLocal {
     override suspend fun tracks() = songs.values.map { it.wire }
     override suspend fun playlists() = lists.toList()
     override suspend fun openAudio(key: String): Pair<InputStream, Long> = songs[key]!!.file.let { it.inputStream() to it.length() }
-    override suspend fun art(key: String): Pair<ByteArray, String>? = null
+    val covers = HashMap<String, ByteArray>()
+    fun setCover(key: String, bytes: ByteArray, at: Long) { covers[key] = bytes; songs[key]!!.wire = songs[key]!!.wire.copy(hasArt = true, artAt = at) }
+    override suspend fun art(key: String): Pair<ByteArray, String>? = covers[key]?.let { it to "image/png" }
+    override suspend fun attachArt(key: String, art: File, artAt: Long) {
+        val s = songs[key] ?: return
+        if (s.wire.hasArt && artAt in 1..s.wire.artAt) return
+        covers[key] = art.readBytes(); s.wire = s.wire.copy(hasArt = true, artAt = artAt)
+    }
     override fun tempFile(ext: String) = File.createTempFile("inc", ".$ext", files)
     override suspend fun saveIncoming(t: WireTrack, audio: File, art: File?) {
         val dest = File(files, "${t.artist} - ${t.title}.${t.ext}"); audio.copyTo(dest, true)
-        songs[t.key] = Song(t, dest)
+        songs[t.key] = Song(t.copy(hasArt = art != null), dest)
+        if (art != null) covers[t.key] = art.readBytes()
     }
     override suspend fun applyMeta(merged: List<WireTrack>) { merged.forEach { m -> songs[m.key]?.let { it.wire = it.wire.copy(liked = m.liked, likedAt = m.likedAt, lyricsSynced = m.lyricsSynced, lyricsAt = m.lyricsAt, plays = m.plays) } } }
     override suspend fun applyPlaylists(merged: List<WirePlaylist>) {   // like the real app: add or update by id

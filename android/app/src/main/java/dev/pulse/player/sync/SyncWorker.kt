@@ -71,6 +71,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             }
         }
         prefs.lastResult = summary
+        if (reached.isNotEmpty()) runCatching { app.importer.lrcFiles.sync() }   // lyrics that came from the computer get .lrc files too
         return if (reached.isEmpty()) Result.failure(workDataOf(KEY_ERROR to summary)) else Result.success(workDataOf(KEY_RESULT to summary))
     }
 

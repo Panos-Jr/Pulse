@@ -67,6 +67,8 @@ fun LibraryScreen(vm: LibraryViewModel, padding: PaddingValues, onSearchOnline: 
     }
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importFiles(it) }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { vm.importFolder(it) }
+    val pickLrcFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { vm.grantLrc(it) }
+    val lrcOn by vm.lrcEnabled.collectAsStateWithLifecycle()
 
     if (showStorageInfo) StorageInfoDialog(onDismiss = { showStorageInfo = false }, onRescan = { showStorageInfo = false; withAudioAccess(vm::rescan) })
     var menu by remember { mutableStateOf(false) }
@@ -84,8 +86,9 @@ fun LibraryScreen(vm: LibraryViewModel, padding: PaddingValues, onSearchOnline: 
                 IconButton(onClick = { onSearchOnline("") }) {
                     Icon(Icons.Rounded.TravelExplore, "Search YouTube & SoundCloud")
                 }
-                if (bulk != null) {
-                    Text(bulk!!, style = MaterialTheme.typography.labelMedium, color = TextDim)
+                val status = bulk ?: vm.bulkCovers.collectAsStateWithLifecycle().value
+                if (status != null) {
+                    Text(status, style = MaterialTheme.typography.labelMedium, color = TextDim)
                     Spacer(Modifier.width(8.dp))
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else {
@@ -122,6 +125,21 @@ fun LibraryScreen(vm: LibraryViewModel, padding: PaddingValues, onSearchOnline: 
                             leadingIcon = { Icon(Icons.Rounded.Subtitles, null) },
                             onClick = { menu = false; vm.fetchAllLyrics() })
                         DropdownMenuItem(
+                            text = { Text(if (lrcOn) "Stop saving .lrc files" else "Keep lyrics as .lrc files…") },
+                            leadingIcon = { Icon(Icons.Rounded.Description, null) },
+                            onClick = {
+                                menu = false
+                                if (lrcOn) vm.stopLrc() else { vm.messages.tryEmit("Choose Music › Pulse, then “Use this folder”"); pickLrcFolder.launch(dev.pulse.player.library.LrcFiles(ctx.applicationContext as dev.pulse.player.PulseApp).initialUri()) }
+                            })
+                        DropdownMenuItem(
+                            text = { Text("Check for updates") },
+                            leadingIcon = { Icon(Icons.Rounded.SystemUpdate, null) },
+                            onClick = { menu = false; vm.checkForUpdate(force = true) })
+                        DropdownMenuItem(
+                            text = { Text("Find missing cover art") },
+                            leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                            onClick = { menu = false; vm.findMissingCovers() })
+                        DropdownMenuItem(
                             text = { Text("Update download engine") },
                             leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                             onClick = { menu = false; vm.updateEngine() })
@@ -129,6 +147,7 @@ fun LibraryScreen(vm: LibraryViewModel, padding: PaddingValues, onSearchOnline: 
                 }
             }
         }
+        item { UpdateCard(vm) }
         item {
             TextField(
                 value = query, onValueChange = { vm.query.value = it },
@@ -215,6 +234,7 @@ fun LibraryScreen(vm: LibraryViewModel, padding: PaddingValues, onSearchOnline: 
                 onLyrics = { vm.fetchLyrics(t) },
                 onDelete = { vm.delete(t) },
                 onLike = { vm.toggleLike(t) }, onAddToPlaylist = { addFor = t },
+                onCover = { vm.openCover(t) },
                 modifier = Modifier.animateItem()
             )
         }
@@ -233,6 +253,7 @@ fun TrackRow(
     onClick: () -> Unit, onLyrics: () -> Unit, onDelete: () -> Unit,
     onLike: () -> Unit = {}, onAddToPlaylist: () -> Unit = {},
     onRemoveFromPlaylist: (() -> Unit)? = null, onMoveUp: (() -> Unit)? = null, onMoveDown: (() -> Unit)? = null,
+    onCover: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -283,6 +304,7 @@ fun TrackRow(
                 onMoveUp?.let { f -> DropdownMenuItem(text = { Text("Move up") }, leadingIcon = { Icon(Icons.Rounded.ArrowUpward, null) }, onClick = { menu = false; f() }) }
                 onMoveDown?.let { f -> DropdownMenuItem(text = { Text("Move down") }, leadingIcon = { Icon(Icons.Rounded.ArrowDownward, null) }, onClick = { menu = false; f() }) }
                 onRemoveFromPlaylist?.let { f -> DropdownMenuItem(text = { Text("Remove from playlist") }, leadingIcon = { Icon(Icons.Rounded.RemoveCircleOutline, null) }, onClick = { menu = false; f() }) }
+                onCover?.let { f -> DropdownMenuItem(text = { Text(if (t.artworkPath != null) "Change cover art…" else "Find cover art…") }, leadingIcon = { Icon(Icons.Rounded.Image, null) }, onClick = { menu = false; f() }) }
                 DropdownMenuItem(
                     text = { Text(if (t.lyricsState == LyricsState.FOUND) "Re-download lyrics" else "Download lyrics") },
                     leadingIcon = { Icon(Icons.Rounded.Subtitles, null) },
@@ -377,3 +399,50 @@ private fun StorageInfoDialog(onDismiss: () -> Unit, onRescan: () -> Unit) = Ale
     confirmButton = { TextButton(onClick = onRescan) { Text("Rescan now") } },
     dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
 )
+
+/** A new version is out: what's new, and one tap to download and install it. */
+@Composable
+private fun UpdateCard(vm: LibraryViewModel) {
+    val st by vm.updater.state.collectAsStateWithLifecycle()
+    val s = st
+    if (s is dev.pulse.player.update.Updater.State.Idle) return
+    val rel = when (s) {
+        is dev.pulse.player.update.Updater.State.Available -> s.release
+        is dev.pulse.player.update.Updater.State.Downloading -> s.release
+        is dev.pulse.player.update.Updater.State.Installing -> s.release
+        is dev.pulse.player.update.Updater.State.Failed -> s.release
+        else -> null
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface1).padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.AutoAwesome, null, tint = Accent); Spacer(Modifier.width(10.dp))
+            Text(if (rel != null) "Pulse ${rel.version} is here" else "Updates", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            if (s is dev.pulse.player.update.Updater.State.Available || s is dev.pulse.player.update.Updater.State.Failed)
+                IconButton(onClick = vm.updater::later, modifier = Modifier.size(32.dp)) { Icon(Icons.Rounded.Close, "Later", tint = TextDim) }
+        }
+        rel?.notes?.lines()?.map { it.removePrefix("- ").removePrefix("* ").trim() }?.filter { it.isNotEmpty() }?.take(4)?.forEach {
+            Text("• $it", color = TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        when (s) {
+            is dev.pulse.player.update.Updater.State.Downloading -> {
+                Text("Downloading ${(s.progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = TextDim)
+                LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clip(CircleShape))
+            }
+            is dev.pulse.player.update.Updater.State.Installing -> Text("Confirm the install when Android asks. Pulse reopens as the new version.", color = TextDim, style = MaterialTheme.typography.bodySmall)
+            is dev.pulse.player.update.Updater.State.Failed -> {
+                Text(s.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                if (rel != null) Row(Modifier.padding(top = 8.dp)) {
+                    Button(onClick = vm::installUpdate) { Text("Try again") }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = { vm.updater.openPage(rel.page) }) { Text("Open download page") }
+                }
+            }
+            else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { rel?.let { vm.updater.openPage(it.page) } }) { Text("What's new") }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = vm::installUpdate) { Icon(Icons.Rounded.SystemUpdate, null); Spacer(Modifier.width(6.dp)); Text("Update") }
+            }
+        }
+    }
+}

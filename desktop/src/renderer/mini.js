@@ -4,6 +4,7 @@ const PAUSE = 'M7 5h3a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V6a1 1 0 0 1
 let state = null; let lastArt = null; let at = 0;
 document.querySelectorAll('[data-c]').forEach((b) => b.addEventListener('click', () => window.pulse.command(b.dataset.c)));
 $('expand').onclick = () => window.pulse.command('expand');
+$('art').onclick = () => window.pulse.command('expand');   // the artwork opens the full player too
 $('bar').onclick = (e) => { if (!state?.duration) return; const r = e.currentTarget.getBoundingClientRect(); window.pulse.command({ seek: (e.clientX - r.left) / r.width * state.duration }); };
 window.addEventListener('keydown', (e) => { if (e.key === ' ') { e.preventDefault(); window.pulse.command('toggle'); } });
 window.pulse.on('player:state', (s) => {

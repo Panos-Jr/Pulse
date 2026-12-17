@@ -222,3 +222,14 @@ main { grid-area: main; overflow: hidden; position: relative; background: linear
 .stat { display: flex; flex-direction: column; } .stat b { font-size: 26px; letter-spacing: -.6px; } .stat span { color: var(--dim); font-size: 12px; }
 .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #ffffff30; border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Cover art picker */
+.artgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; max-height: 52vh; overflow: auto; padding: 2px; margin: 6px 0 4px; }
+.artpick { display: flex; flex-direction: column; gap: 3px; text-align: left; background: none; border: 0; padding: 6px; border-radius: 12px; color: inherit; cursor: pointer; min-width: 0; font: inherit; font-size: 12px; }
+.artpick:hover { background: #ffffff10; }
+.artpick img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; box-shadow: 0 6px 18px #0007; margin-bottom: 4px; }
+
+/* Update card */
+.updatecard { position: fixed; right: 20px; bottom: 108px; width: 330px; z-index: 40; background: var(--surface2, #1d1d26); border: 1px solid #ffffff14; border-radius: 16px; padding: 14px 16px; box-shadow: 0 18px 50px #000a; display: flex; flex-direction: column; gap: 10px; }
+.updatecard ul { margin: 0; padding-left: 18px; color: var(--dim); font-size: 13px; display: flex; flex-direction: column; gap: 3px; }
+.updatecard .bar { height: 4px; }

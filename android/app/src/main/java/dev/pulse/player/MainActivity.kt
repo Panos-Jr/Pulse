@@ -37,7 +37,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         when {
-            Build.VERSION.SDK_INT >= 33 -> requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+            // audio access up front: then songs copied into Music/Pulse show up by themselves on every start
+            Build.VERSION.SDK_INT >= 33 -> requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_MEDIA_AUDIO), 0)
+            Build.VERSION.SDK_INT in 29..32 -> requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 0)
             Build.VERSION.SDK_INT < 29 -> requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 0)
         }
         if (savedInstanceState == null) {
@@ -47,6 +49,18 @@ class MainActivity : ComponentActivity() {
             if (sp.computers.isNotEmpty() && sp.autoSync) dev.pulse.player.sync.SyncWorker.enqueue(this, wifiOnly = true)
         }
         setContent { PulseTheme { Root(vm) } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        (application as PulseApp).importer.autoScan()   // new files in Music/Pulse, lyrics from .lrc files
+        vm.checkForUpdate()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        (application as PulseApp).importer.autoScan()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -111,5 +125,6 @@ private fun Root(vm: LibraryViewModel) {
         BackHandler(openPlaylist != null && !showPlayer && !showSync) { vm.openPlaylist.value = null }
         BackHandler(showSync && !showPlayer) { showSync = false }
         if (showAdd) AddLinkSheet(onDismiss = { showAdd = false }, onSubmit = vm::submit)
+        CoverDialog(vm)
     }
 }

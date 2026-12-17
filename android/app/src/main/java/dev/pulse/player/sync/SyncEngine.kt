@@ -15,8 +15,8 @@ interface SyncLocal {
     suspend fun saveIncoming(t: WireTrack, audio: File, art: File?)
     suspend fun applyMeta(merged: List<WireTrack>)
     suspend fun applyPlaylists(merged: List<WirePlaylist>)
-    /** Attaches cover art to a song that's already here (art uploaded by the other phone). */
-    suspend fun attachArt(key: String, art: File) {}
+    /** Sets the cover of a song that is already here (a newer cover from the other side); artAt is when it was chosen. */
+    suspend fun attachArt(key: String, art: File, artAt: Long = 0) {}
 }
 
 data class SyncProgress(val phase: String, val done: Int = 0, val total: Int = 0)
@@ -74,12 +74,28 @@ class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
             try {
                 val (input, len) = local.openAudio(t.key)
                 input.use { api.upload(t, it, len) }
-                if (t.hasArt) local.art(t.key)?.let { (bytes, mime) -> runCatching { api.uploadArt(t.key, bytes, mime) } }
+                if (t.hasArt) local.art(t.key)?.let { (bytes, mime) -> runCatching { api.uploadArt(t.key, bytes, mime, t.artAt) } }
                 sent++
             } catch (e: Exception) {
                 failed++
             }
             done++
+        }
+
+        // Covers changed since the last sync (found online or picked by hand): the newest one wins
+        val theirs = remote.tracks.associateBy { it.key }
+        for (m in mine) {
+            val r = theirs[m.key] ?: continue
+            try {
+                if (r.hasArt && r.artAt > m.artAt) {
+                    onProgress(SyncProgress("Updating cover art", done, total))
+                    val f = local.tempFile("img")
+                    try { if (api.downloadArt(m.key, f)) local.attachArt(m.key, f, r.artAt) } finally { f.delete() }
+                } else if (!receiveOnly && m.hasArt && m.artAt > r.artAt) {
+                    onProgress(SyncProgress("Updating cover art", done, total))
+                    local.art(m.key)?.let { (bytes, mime) -> api.uploadArt(m.key, bytes, mime, m.artAt) }
+                }
+            } catch (_: Exception) { /* a cover is never worth failing the sync over; next time */ }
         }
 
         if (receiveOnly) {

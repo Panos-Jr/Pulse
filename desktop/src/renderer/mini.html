@@ -14,16 +14,17 @@
   .controls { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 4px; }
   .controls .playbtn { width: 34px; height: 34px; }
   .bar { margin: 2px 0 0; height: 3px; cursor: pointer; -webkit-app-region: no-drag; }
-  .corner { position: absolute; top: 4px; right: 4px; z-index: 2; -webkit-app-region: no-drag; display: flex; }
-  .corner .iconbtn { width: 26px; height: 26px; }
+  /* Declared after .wrap in the page: Electron applies drag/no-drag regions in document order, so this button must come last to be clickable */
+  .corner { position: absolute; top: 0; right: 0; z-index: 2; -webkit-app-region: no-drag; display: flex; padding: 6px; }
+  .corner .iconbtn { width: 34px; height: 34px; border-radius: 10px; background: #ffffff10; }
+  .corner .iconbtn:hover { background: #ffffff24; }
+  .wrap { padding-right: 34px; }
+  .art { -webkit-app-region: no-drag; cursor: pointer; }
 </style></head>
 <body>
   <div class="bgart" id="bg"></div>
-  <div class="corner">
-    <button class="iconbtn" id="expand" title="Back to full player"><svg class="icon" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg></button>
-  </div>
   <div class="wrap">
-    <div class="art" id="art"></div>
+    <div class="art" id="art" title="Open the full player"></div>
     <div class="col">
       <div class="t ellipsis" id="t">Nothing playing</div>
       <div class="a ellipsis" id="a"></div>
@@ -36,6 +37,9 @@
       </div>
       <div class="bar" id="bar"><i id="prog" style="width:0%"></i></div>
     </div>
+  </div>
+  <div class="corner">
+    <button class="iconbtn" id="expand" title="Back to full player"><svg class="icon" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></svg></button>
   </div>
   <script src="mini.js"></script>
 </body></html>

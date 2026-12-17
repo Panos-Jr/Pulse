@@ -37,6 +37,15 @@ class Importer(private val app: PulseApp) {
     val messages = MutableStateFlow<String?>(null)
 
     val artDir: File get() = File(app.filesDir, "art").apply { mkdirs() }
+    val lrcFiles by lazy { LrcFiles(app) }
+    private var lastAutoScan = 0L
+
+    /** On every app start: quietly pick up songs copied into Music/Pulse and lyrics from .lrc files (at most once a minute). */
+    fun autoScan() {
+        if (!MusicStore.canReadAllAudio(app) || System.currentTimeMillis() - lastAutoScan < 60_000) return
+        lastAutoScan = System.currentTimeMillis()
+        rescan(quiet = true)
+    }
 
     private data class Candidate(val uri: Uri, val name: String, val lrc: Uri? = null,
                                  val title: String? = null, val artist: String? = null, val durationMs: Long = 0)
@@ -62,8 +71,9 @@ class Importer(private val app: PulseApp) {
     fun rescan(quiet: Boolean = false, prune: Boolean = true) = launch(if (quiet) null else "Rescanning") {
         val candidates = MusicStore.scanFolder(app).map {
             Candidate(it.uri, it.name, title = it.title, artist = it.artist, durationMs = it.durationMs)
-        } + cr.persistedUriPermissions.filter { isTree(it.uri) }.flatMap { walkTree(it.uri) }
+        } + cr.persistedUriPermissions.filter { isTree(it.uri) && it.uri != lrcFiles.tree }.flatMap { walkTree(it.uri) }   // Music/Pulse itself comes from MediaStore
         val added = add(candidates, quiet)
+        val lrc = runCatching { lrcFiles.sync() }.getOrNull()
         var removed = 0
         if (prune) {
             val gone = dao.all().filter { it.uri.isNotEmpty() && MusicStore.presence(app, Uri.parse(it.uri)) == MusicStore.Presence.MISSING }
@@ -73,6 +83,7 @@ class Importer(private val app: PulseApp) {
         if (!quiet) messages.value = buildString {
             append(if (added == 0) "No new songs found" else "Added $added song${if (added == 1) "" else "s"}")
             if (removed > 0) append(", removed $removed missing")
+            if ((lrc?.read ?: 0) > 0) append(", lyrics for ${lrc!!.read} from .lrc files")
             if (!MusicStore.canReadAllAudio(app)) append(" (allow audio access to see files copied from other apps)")
         }
     }
