@@ -13,8 +13,8 @@ android {
         applicationId = "dev.pulse.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.2.0"
     }
 
     // One APK per CPU type: much smaller downloads (Python + ffmpeg are native per-ABI)

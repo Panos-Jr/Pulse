@@ -261,6 +261,25 @@ sequenceDiagram
 
 **Engine** (⟦A/sync/SyncEngine.kt:run⟧) is plain Kotlin behind a `SyncLocal` interface. The Android implementation is ⟦A/sync/AndroidSyncLocal.kt:AndroidSyncLocal⟧, and tests use an in-memory fake, which is how it was tested against the real Node hub.
 
+### Several computers per phone
+
+A phone keeps a list of paired computers ("slots": ⟦A/sync/Computers.kt:PairedComputer⟧, ⟦I/Sync/SyncManager.swift:Computer⟧), each with its own token (on iPhone in the Keychain under `token.<slot id>`), addresses and last result. The slot id is `deviceId(token)`, so it's unique per pairing and reveals nothing. Pulse 1.1's single pairing is turned into the first slot on upgrade.
+
+"Sync all" (⟦A/sync/SyncWorker.kt:doWork⟧, ⟦I/Sync/SyncManager.swift:runSync⟧) works in two rounds. Round 1 syncs each computer in turn, so the phone collects everything and gives each computer what the earlier ones had. Round 2 revisits the computers reached in round 1 (except the last), passing on what the later ones sent. Because every rule is "newest wins" or a union, the order doesn't change the outcome: all computers and the phone end up the same. The first computer in the list is the **main** one; downloads and searches from the iPhone go to it when it answers, otherwise to the next paired computer that can download.
+
+### Phone to phone
+
+There's no computer in the middle, so one phone runs the hub protocol itself for a single session: ⟦A/sync/PhoneHost.kt:PhoneHost⟧ (plain JVM sockets) and ⟦I/Sync/PhoneHost.swift:PhoneHost⟧ (`NWListener`). The other phone runs its normal SyncEngine against it, so iPhone ↔ Android works for free.
+
+| | Merge everything | Send a selection |
+|---|---|---|
+| Guest gets | every song, like, lyric and playlist | only the chosen songs and playlists (a playlist brings its songs) |
+| Host gets | the guest's songs, likes, lyrics and playlists | nothing |
+| Likes and play counts | merged (newest wins, max plays) | not shared: the manifest sends them zeroed |
+| How | normal `run()` | `run(receiveOnly: true)`; `PUT /file` and `PUT /art` refuse with 403, and only shared songs can be downloaded |
+
+Sessions are deliberately short-lived: a fresh 6-digit code (8 tries), one guest (a second `pair` gets 409), a token that only lives in memory, and the guest's `POST /api/done` ends it (later requests get 410). The host announces itself as `_pulse-share._tcp` (Android NSD / `NWListener.service`) and also shows its address for typing in. On iPhone the host must stay open on screen, since iOS suspends background apps, so both apps keep the screen awake during a session.
+
 ### Reaching the computer from anywhere (alternative addresses)
 
 A pairing is tied to the computer, not to one IP. Phones keep a list of addresses: the one they paired on, the ones the computer reports in each manifest (labelled `lan`, `tailscale` or `other` by ⟦D/main/sync.js:addressKind⟧), and any you type in. Before each sync they try them all at once (⟦I/Sync/SyncManager.swift:connect⟧, ⟦A/sync/SyncConnect.kt:find⟧) and use the first that answers.
@@ -289,7 +308,8 @@ With Tailscale on both devices, the computer's `100.x` address is learned at the
 | `desktop/test/*.test.js` (`npm test`) | Parsers, title cleanup, LRC, errors, sync keys and merge rules, using real captured yt-dlp and Spotify data |
 | `android/app/src/test` (`./gradlew testDebugUnitTest`) | The same rules in Kotlin, with the **same fixtures and expected values** |
 | `SyncIntegrationTest` (`PULSE_SYNC=port:code:dir`) | The Kotlin `SyncEngine` against the real Node hub (`node desktop/scripts/sync-test-server.js <audio dir>`): pairing, both-way transfer, likes, lyrics, playlists, deletions, 401s |
-| `ios/PulseTests` (`ios/scripts/ci.sh test`) | Swift rules with the same fixtures; `LiveHubTests` runs the real iOS sync code against the real Node hub (pairing, both-way sync, deletions, remote download/jobs/search) |
+| `ios/PulseTests` (`ios/scripts/ci.sh test`) | Swift rules with the same fixtures; `LiveHubTests` runs the real iOS sync code against the real Node hub (pairing, both-way sync, deletions, remote download/jobs/search) and two more hubs at once (several computers end up the same); `PhoneHostTests` runs two phone libraries against each other over loopback in both session modes |
+| `android/.../PhoneHostTest.kt` | A host phone and a guest phone over real sockets in both modes, the code lockout, and the multi-computer slot rules |
 | `ios/PulseUITests` | Drives the app on a simulator with a generated demo library: play/pause, full player, synced lyrics, tabs, pairing screen, with screenshots |
 | `desktop/scripts/e2e.mjs` | Playwright drives the real Electron app on Xvfb: playback, seeking, a non-silent analyser, import, playlists, search, a real download, mini player, overlay, no console errors |
 | Room migrations | Migration SQL replayed in SQLite and compared with the `CREATE` statements Room generates |

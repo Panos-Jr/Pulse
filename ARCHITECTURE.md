@@ -216,7 +216,7 @@ sequenceDiagram
 - **Library:** [`Library`](ios/Pulse/Core/Library.swift#L7) keeps songs and playlists in one JSON file (debounced atomic writes), audio in `Documents/Pulse` (visible in the Files app thanks to `UIFileSharingEnabled`), and art in Application Support. Files you drop into that folder are picked up by [`scanFolder`](ios/Pulse/Core/Importer.swift#L51) when the app comes to the foreground; tags and artwork come from AVFoundation ([`add`](ios/Pulse/Core/Importer.swift#L66)), and a same-named `.lrc` becomes lyrics.
 - **Playback:** [`Player`](ios/Pulse/Core/Player.swift#L12) wraps `AVPlayer` with the background-audio mode, a queue with shuffle and repeat, headphone-unplug pause, interruption handling (calls, Siri), and lock-screen / Control Center controls via `MPRemoteCommandCenter` and [`updateNowPlaying`](ios/Pulse/Core/Player.swift#L148).
 - **Lyrics:** [`Lrc`](ios/Pulse/Core/Lyrics.swift#L6) is the same parser as the other apps; [`LrcLib`](ios/Pulse/Core/Lyrics.swift#L43) uses the same lookup order (exact, then search within ±8 s), and failures throw so a network blip never marks a song as having no lyrics. Batches run three at a time with a retry pass ([`fetchMissing`](ios/Pulse/Core/Lyrics.swift#L103)).
-- **Sync:** [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L33) is a straight port of the Kotlin engine behind the same `SyncLocal` seam; [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L86) hashes files off the main thread once and caches the key. [`Discovery`](ios/Pulse/Sync/Discovery.swift#L6) browses Bonjour with `NWBrowser` and resolves a service to IPv4 by opening a throwaway connection ([`resolve`](ios/Pulse/Sync/Discovery.swift#L39)). The token lives in the Keychain ([`Keychain`](ios/Pulse/Sync/Keychain.swift#L5)). [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L226) watches the computer's downloads and starts a sync when one finishes.
+- **Sync:** [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L35) is a straight port of the Kotlin engine behind the same `SyncLocal` seam; [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L95) hashes files off the main thread once and caches the key. [`Discovery`](ios/Pulse/Sync/Discovery.swift#L7) browses Bonjour with `NWBrowser` and resolves a service to IPv4 by opening a throwaway connection ([`resolve`](ios/Pulse/Sync/Discovery.swift#L45)). The token lives in the Keychain ([`Keychain`](ios/Pulse/Sync/Keychain.swift#L5)). [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L312) watches the computer's downloads and starts a sync when one finishes.
 - **Permissions:** `NSLocalNetworkUsageDescription` + `NSBonjourServices` for discovery, and ATS allows plain HTTP to local addresses for the hub.
 - **Distribution:** CI builds an unsigned `Pulse-iOS.ipa` (`CODE_SIGNING_ALLOWED=NO`, `Payload/Pulse.app` zipped). [Sideloadly](https://sideloadly.io/index.html) signs it with your Apple ID when installing; free accounts need a re-sign every 7 days.
 
@@ -257,13 +257,32 @@ sequenceDiagram
 
 **Pairing and security:** a 6-digit code (`crypto.randomInt`), valid for 5 minutes with 8 attempts. Pairing returns a 256-bit token; the hub stores only its SHA-256 ([`pair`](desktop/src/main/sync.js#L158), [`device`](desktop/src/main/sync.js#L106)). Traffic is plain HTTP on the LAN; Android enables cleartext in `network_security_config.xml`. That's fine for a home network; TLS with a pinned self-signed certificate is the upgrade path.
 
-**Discovery:** the desktop publishes with `bonjour-service`, and the phone browses with `NsdManager`, resolving one service at a time because older Android allows only one resolve in flight ([`next`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L42)). If a paired computer's IP changes, [`findOnce`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L61) finds it again by name before the sync starts.
+**Discovery:** the desktop publishes with `bonjour-service`, and the phone browses with `NsdManager`, resolving one service at a time because older Android allows only one resolve in flight ([`next`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L45)). If a paired computer's IP changes, [`findOnce`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L67) finds it again by name before the sync starts.
 
-**Engine** ([`run`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L39)) is plain Kotlin behind a `SyncLocal` interface. The Android implementation is [`AndroidSyncLocal`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L20), and tests use an in-memory fake, which is how it was tested against the real Node hub.
+**Engine** ([`run`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L45)) is plain Kotlin behind a `SyncLocal` interface. The Android implementation is [`AndroidSyncLocal`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L20), and tests use an in-memory fake, which is how it was tested against the real Node hub.
+
+### Several computers per phone
+
+A phone keeps a list of paired computers ("slots": [`PairedComputer`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L10), [`Computer`](ios/Pulse/Sync/SyncManager.swift#L18)), each with its own token (on iPhone in the Keychain under `token.<slot id>`), addresses and last result. The slot id is `deviceId(token)`, so it's unique per pairing and reveals nothing. Pulse 1.1's single pairing is turned into the first slot on upgrade.
+
+"Sync all" ([`doWork`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L40), [`runSync`](ios/Pulse/Sync/SyncManager.swift#L226)) works in two rounds. Round 1 syncs each computer in turn, so the phone collects everything and gives each computer what the earlier ones had. Round 2 revisits the computers reached in round 1 (except the last), passing on what the later ones sent. Because every rule is "newest wins" or a union, the order doesn't change the outcome: all computers and the phone end up the same. The first computer in the list is the **main** one; downloads and searches from the iPhone go to it when it answers, otherwise to the next paired computer that can download.
+
+### Phone to phone
+
+There's no computer in the middle, so one phone runs the hub protocol itself for a single session: [`PhoneHost`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L27) (plain JVM sockets) and [`PhoneHost`](ios/Pulse/Sync/PhoneHost.swift#L12) (`NWListener`). The other phone runs its normal SyncEngine against it, so iPhone ↔ Android works for free.
+
+| | Merge everything | Send a selection |
+|---|---|---|
+| Guest gets | every song, like, lyric and playlist | only the chosen songs and playlists (a playlist brings its songs) |
+| Host gets | the guest's songs, likes, lyrics and playlists | nothing |
+| Likes and play counts | merged (newest wins, max plays) | not shared: the manifest sends them zeroed |
+| How | normal `run()` | `run(receiveOnly: true)`; `PUT /file` and `PUT /art` refuse with 403, and only shared songs can be downloaded |
+
+Sessions are deliberately short-lived: a fresh 6-digit code (8 tries), one guest (a second `pair` gets 409), a token that only lives in memory, and the guest's `POST /api/done` ends it (later requests get 410). The host announces itself as `_pulse-share._tcp` (Android NSD / `NWListener.service`) and also shows its address for typing in. On iPhone the host must stay open on screen, since iOS suspends background apps, so both apps keep the screen awake during a session.
 
 ### Reaching the computer from anywhere (alternative addresses)
 
-A pairing is tied to the computer, not to one IP. Phones keep a list of addresses: the one they paired on, the ones the computer reports in each manifest (labelled `lan`, `tailscale` or `other` by [`addressKind`](desktop/src/main/sync.js#L20)), and any you type in. Before each sync they try them all at once ([`connect`](ios/Pulse/Sync/SyncManager.swift#L134), [`find`](android/app/src/main/java/dev/pulse/player/sync/SyncConnect.kt#L14)) and use the first that answers.
+A pairing is tied to the computer, not to one IP. Phones keep a list of addresses: the one they paired on, the ones the computer reports in each manifest (labelled `lan`, `tailscale` or `other` by [`addressKind`](desktop/src/main/sync.js#L20)), and any you type in. Before each sync they try them all at once ([`connect`](ios/Pulse/Sync/SyncManager.swift#L178), [`find`](android/app/src/main/java/dev/pulse/player/sync/SyncConnect.kt#L14)) and use the first that answers.
 
 The pairing code protected the first meeting; for new addresses the protection is a challenge–response, so typing an address needs no code. A phone must never send its bearer token to a machine that merely *says* it's your computer (same name, same port: easy to fake), so:
 
@@ -289,7 +308,8 @@ With Tailscale on both devices, the computer's `100.x` address is learned at the
 | `desktop/test/*.test.js` (`npm test`) | Parsers, title cleanup, LRC, errors, sync keys and merge rules, using real captured yt-dlp and Spotify data |
 | `android/app/src/test` (`./gradlew testDebugUnitTest`) | The same rules in Kotlin, with the **same fixtures and expected values** |
 | `SyncIntegrationTest` (`PULSE_SYNC=port:code:dir`) | The Kotlin `SyncEngine` against the real Node hub (`node desktop/scripts/sync-test-server.js <audio dir>`): pairing, both-way transfer, likes, lyrics, playlists, deletions, 401s |
-| `ios/PulseTests` (`ios/scripts/ci.sh test`) | Swift rules with the same fixtures; `LiveHubTests` runs the real iOS sync code against the real Node hub (pairing, both-way sync, deletions, remote download/jobs/search) |
+| `ios/PulseTests` (`ios/scripts/ci.sh test`) | Swift rules with the same fixtures; `LiveHubTests` runs the real iOS sync code against the real Node hub (pairing, both-way sync, deletions, remote download/jobs/search) and two more hubs at once (several computers end up the same); `PhoneHostTests` runs two phone libraries against each other over loopback in both session modes |
+| `android/.../PhoneHostTest.kt` | A host phone and a guest phone over real sockets in both modes, the code lockout, and the multi-computer slot rules |
 | `ios/PulseUITests` | Drives the app on a simulator with a generated demo library: play/pause, full player, synced lyrics, tabs, pairing screen, with screenshots |
 | `desktop/scripts/e2e.mjs` | Playwright drives the real Electron app on Xvfb: playback, seeking, a non-silent analyser, import, playlists, search, a real download, mini player, overlay, no console errors |
 | Room migrations | Migration SQL replayed in SQLite and compared with the `CREATE` statements Room generates |
@@ -971,27 +991,76 @@ Every function and class, by file. Click a name to jump to its line.
 | [`art`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L87) |  | Cover bytes + MIME (PNG sniffed from the header). |
 | [`tempFile`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L93) |  | Temp file in cache/sync. |
 | [`saveIncoming`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L96) |  | Publishes a received song to Music/Pulse and inserts it (origin SYNCED). |
-| [`applyMeta`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L115) |  | Writes merged likes/lyrics. |
-| [`applyPlaylists`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L122) |  | Writes merged playlists (keys → local ids). |
+| [`keyOf`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L116) |  | Sync key of a library song (after tracks() ran). */ |
+| [`attachArt`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L118) |  | Saves cover art uploaded by another phone onto the matching song. |
+| [`applyMeta`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L125) |  | Writes merged likes/lyrics. |
+| [`applyPlaylists`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L132) |  | Writes merged playlists (keys → local ids). |
+
+#### [`sync/Computers.kt`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt)
+
+| Name | | What it does |
+|---|---|---|
+| [`PairedComputer`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L10) | class | One paired computer ("slot"). A phone can pair with any number of computers; each has its own token, addresses and last result. Plain JVM so the rules are unit-tested. |
+| [`use`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L22) |  | Makes an address the one in use; the old one stays as an alternative. */ |
+| [`addAddress`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L27) |  | Adds a typed address as the first alternative. |
+| [`removeAddress`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L28) |  | Forgets an alternative address. |
+| [`learn`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L30) |  | Remembers what the computer reported (Tailscale etc.); typed addresses are kept. */ |
+| [`toJson`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L37) |  | Slot → JSON for SharedPreferences. |
+| [`from`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L41) |  | JSON → slot. |
+| [`listFrom`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L46) |  | Reads the saved list of slots (empty on bad data). |
+| [`listJson`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L49) |  | Writes the list of slots. |
+| [`added`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt#L52) |  | Adds a new pairing; pairing again with the same computer (same name) replaces its old slot. */ |
 
 #### [`sync/Discovery.kt`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt)
 
 | Name | | What it does |
 |---|---|---|
 | [`Computer`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L13) | class | A discovered computer. |
-| [`Discovery`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L16) | class | Finds Pulse on computers on the same Wi-Fi (mDNS service "_pulse._tcp"). */ |
-| [`start`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L24) |  | Starts NSD discovery of `_pulse._tcp`. |
-| [`onDiscoveryStarted`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L27) |  | NSD callback (unused). |
-| [`onDiscoveryStopped`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L28) |  | NSD callback (unused). |
-| [`onStartDiscoveryFailed`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L29) |  | Discovery couldn't start. |
-| [`onStopDiscoveryFailed`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L30) |  | NSD callback (unused). |
-| [`onServiceFound`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L31) |  | Queues a found service for resolution. |
-| [`onServiceLost`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L32) |  | Removes a computer that left. |
-| [`stop`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L38) |  | Stops discovery. |
-| [`next`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L42) |  | Resolves queued services one at a time (older Android allows only one). |
-| [`onResolveFailed`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L47) |  | Moves on to the next service. |
-| [`onServiceResolved`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L48) |  | Adds the computer with its address and port. |
-| [`findOnce`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L61) |  | Used when a paired computer's address changed. */ |
+| [`Discovery`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L19) | class | Finds Pulse on the same Wi-Fi: computers ("_pulse._tcp", the default) or phones hosting a phone-to-phone session (SHARE_TYPE). |
+| [`start`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L27) |  | Starts NSD discovery of `_pulse._tcp`. |
+| [`onDiscoveryStarted`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L30) |  | NSD callback (unused). |
+| [`onDiscoveryStopped`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L31) |  | NSD callback (unused). |
+| [`onStartDiscoveryFailed`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L32) |  | Discovery couldn't start. |
+| [`onStopDiscoveryFailed`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L33) |  | NSD callback (unused). |
+| [`onServiceFound`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L34) |  | Queues a found service for resolution. |
+| [`onServiceLost`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L35) |  | Removes a computer that left. |
+| [`stop`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L41) |  | Stops discovery. |
+| [`next`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L45) |  | Resolves queued services one at a time (older Android allows only one). |
+| [`onResolveFailed`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L50) |  | Moves on to the next service. |
+| [`onServiceResolved`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L51) |  | Adds the computer with its address and port. |
+| [`findOnce`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L67) |  | Used when a paired computer's address changed. */ |
+| [`ShareAdvert`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L78) | class | Announces a phone-to-phone session on the Wi-Fi so the other phone finds it. */ |
+| [`start`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L81) |  | Starts NSD discovery of `_pulse._tcp`. |
+| [`stop`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L93) |  | Stops discovery. |
+
+#### [`sync/PhoneHost.kt`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt)
+
+| Name | | What it does |
+|---|---|---|
+| [`PhoneHost`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L27) | class | A phone hosting a phone-to-phone session: a small HTTP server speaking the same protocol as the desktop hub (hello, pair, manifest, file and art GET/PUT, merge), so the other phone runs its normal SyncEngine against it. One guest per session, a fresh 6-digit code, and it ends when the guest is done. Plain JVM (sockets, no Android APIs): unit-tested against the real engine. MERGE: both phones end up with everything (likes, lyrics, playlists merged; newest wins). SEND: only the chosen songs/playlists go to the guest; it sends nothing back and likes/plays stay separate. |
+| [`Mode`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L34) | class | Session kind: MERGE (both ways) or SEND (a selection, one way). |
+| [`Selection`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L35) | class | What a SEND session shares: song keys and playlist ids (their songs are included). |
+| [`Event`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L36) | class | What the host UI hears: a phone joined, activity text, finished with counts. |
+| [`Joined`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L37) | class | A phone paired with the session code. |
+| [`Activity`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L38) | class | Progress text for the host screen. |
+| [`Finished`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L39) | class | The guest called /done: files received and sent. |
+| [`start`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L53) |  | Starts listening on every interface; returns the port. */ |
+| [`stop`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L63) |  | Closes the server socket. |
+| [`Req`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L66) | class | ── HTTP ── |
+| [`readLine`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L68) |  | Reads one CRLF-terminated header line from the raw stream. |
+| [`handle`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L77) |  | One connection: parses the request line and headers, runs the route under a lock, answers (Connection: close). |
+| [`HttpFail`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L92) | class | An error answer with a status code. |
+| [`LimitedStream`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L93) | class | The request body: reads exactly Content-Length bytes. |
+| [`send`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L101) |  | Writes a JSON response. |
+| [`sendStream`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L106) |  | Streams a file response in 256 KiB chunks. |
+| [`bodyJson`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L110) |  | Parses a JSON body (64 MiB cap). |
+| [`route`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L116) |  | ── routes ── |
+| [`pair`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L156) |  | Checks the session code (8 tries, one guest only) and issues a session token. |
+| [`allowed`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L169) |  | In a SEND session, only songs in the shared set can be downloaded. |
+| [`manifest`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L171) |  | This phone's songs and playlists; for SEND only the selection, with likes and plays zeroed. |
+| [`receiveFile`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L189) |  | PUT /file (MERGE only): streams the song to a temp file, checks its length, adds it to the library. |
+| [`receiveArt`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L206) |  | PUT /art (MERGE only): attaches cover art to a received song. |
+| [`merge`](android/app/src/main/java/dev/pulse/player/sync/PhoneHost.kt#L216) |  | POST /merge: same rules as the hub (newest likes/lyrics, max plays, playlists with tombstones), applied here and returned. |
 
 #### [`sync/SyncApi.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt)
 
@@ -1006,14 +1075,16 @@ Every function and class, by file. Click a name to jump to its line.
 | [`json`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L33) |  | Reads a JSON response. |
 | [`postJson`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L34) |  | POSTs JSON and reads JSON. |
 | [`hello`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L41) |  | Checks that it's Pulse and returns the computer name. |
-| [`verify`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L50) |  | Asks the computer to prove it holds this phone's pairing, without sending the token (see the hub's verify()). Returns the computer's name. Lets the phone try any address safely. |
-| [`pair`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L58) |  | Returns (token, computer name). */ |
-| [`manifest`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L61) |  | The desktop library. |
-| [`download`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L63) |  | Streams a song to a file. |
-| [`downloadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L68) |  | Streams cover art to a file (false if none). |
-| [`upload`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L74) |  | Streams a song up with its metadata in the X-Pulse-Meta header (fixed-length, no buffering). |
-| [`uploadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L85) |  | Uploads cover art. |
-| [`merge`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L92) |  | Sends this phone's likes/lyrics/playlists; the hub keeps the newest of each and returns the result. */ |
+| [`info`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L43) |  | The full hello: name, kind ("phone" for a phone hosting a session), mode ("merge" or "send"), features. */ |
+| [`done`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L47) |  | Tells a hosting phone the session is over (it shows the result and closes). */ |
+| [`verify`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L53) |  | Asks the computer to prove it holds this phone's pairing, without sending the token (see the hub's verify()). Returns the computer's name. Lets the phone try any address safely. |
+| [`pair`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L61) |  | Returns (token, computer name). */ |
+| [`manifest`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L64) |  | The desktop library. |
+| [`download`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L66) |  | Streams a song to a file. |
+| [`downloadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L71) |  | Streams cover art to a file (false if none). |
+| [`upload`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L77) |  | Streams a song up with its metadata in the X-Pulse-Meta header (fixed-length, no buffering). |
+| [`uploadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L88) |  | Uploads cover art. |
+| [`merge`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L95) |  | Sends this phone's likes/lyrics/playlists; the hub keeps the newest of each and returns the result. */ |
 
 #### [`sync/SyncConnect.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncConnect.kt)
 
@@ -1035,25 +1106,24 @@ Every function and class, by file. Click a name to jump to its line.
 | [`saveIncoming`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L15) |  | Adds a received song (audio + optional art) to the library. */ |
 | [`applyMeta`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L16) |  | SyncLocal: write merged likes/lyrics. |
 | [`applyPlaylists`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L17) |  | SyncLocal: write merged playlists. |
-| [`SyncProgress`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L20) | class | Phase text + counts. |
-| [`SyncResult`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L21) | class | Received/sent/playlists/failed. |
-| [`summary`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L22) |  | Human summary of a sync. |
-| [`SyncEngine`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L38) | class | One sync: compare libraries → receive what the phone lacks → send what the computer lacks → merge likes, lyrics and playlists (newest edit wins). Song deletions never sync, so nothing is lost. |
-| [`run`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L39) |  | manifest → receive missing → send missing → merge → apply. A failed song doesn't stop the sync. |
+| [`attachArt`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L19) |  | Attaches cover art to a song that's already here (art uploaded by the other phone). */ |
+| [`SyncProgress`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L22) | class | Phase text + counts. |
+| [`SyncResult`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L23) | class | Received/sent/playlists/failed. |
+| [`summary`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L24) |  | Human summary of a sync. |
+| [`SyncEngine`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L40) | class | One sync: compare libraries → receive what the phone lacks → send what the computer lacks → merge likes, lyrics and playlists (newest edit wins). Song deletions never sync, so nothing is lost. |
+| [`run`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L45) |  | receiveOnly: a phone sharing a selection ("send" session): take its songs and playlists, send nothing back, and keep this phone's own likes and play counts. |
 
 #### [`sync/SyncPrefs.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt)
 
 | Name | | What it does |
 |---|---|---|
-| [`SyncPrefs`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L7) | class | The paired computer. The token is only valid on your own network and can be revoked from the computer. */ |
-| [`Paired`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L9) | class | Saved computer: host, port, token, name. |
-| [`save`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L16) |  | Stores a new pairing. |
-| [`updateAddress`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L18) |  | New address after rediscovery. |
-| [`use`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L26) |  | Makes an address the one in use; the old one stays as an alternative. */ |
-| [`addAddress`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L33) |  | Saves a typed address as an alternative (first in line). |
-| [`removeAddress`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L34) |  | Forgets an alternative address. |
-| [`learn`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L36) |  | Remembers what the computer reported (Tailscale etc.); typed addresses are kept. */ |
-| [`forget`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L44) |  | Removes the pairing. |
+| [`SyncPrefs`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L9) | class | Paired computers (any number) and sync settings. The first computer is the "main" one. Tokens only work for this phone and can be revoked from each computer. |
+| [`migrate`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L15) |  | Pulse 1.1 kept one computer in separate keys: turn it into the first slot. */ |
+| [`computer`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L30) |  | One slot by id. |
+| [`add`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L31) |  | Saves a new pairing (replacing an older slot for the same computer). |
+| [`update`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L32) |  | Edits one slot and saves. |
+| [`remove`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L33) |  | Unpairs: drops a slot. |
+| [`makeMain`](android/app/src/main/java/dev/pulse/player/sync/SyncPrefs.kt#L35) |  | Moves a computer to the top: it's tried first for everything. */ |
 
 #### [`sync/SyncProtocol.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt)
 
@@ -1084,18 +1154,22 @@ Every function and class, by file. Click a name to jump to its line.
 | [`sha256Hex`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L24) |  | SHA-256 of a string, as hex (the same as the hub's sha256()). |
 | [`deviceId`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L26) |  | Non-secret id the hub uses to find this phone's pairing: first 32 hex of sha256(sha256(token)). */ |
 | [`verifyProof`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L28) |  | What only the real hub (which stores sha256(token)) can answer to a nonce. */ |
-| [`idForKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L35) |  | Local id for a song received from the other device. */ |
+| [`mergeMeta`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L35) |  | Newest wins per field group (same as the hub's mergeMeta); an unstamped "no lyrics" never beats real lyrics. */ |
+| [`mergePlaylists`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L46) |  | Newest change (edit or deletion) wins; deletions stay as tombstones. */ |
+| [`idForKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L54) |  | Local id for a song received from the other device. */ |
 
 #### [`sync/SyncWorker.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt)
 
 | Name | | What it does |
 |---|---|---|
 | [`SyncWorker`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L23) | class | Runs one sync in the background (keeps going with the screen off). */ |
-| [`enqueue`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L31) |  | wifiOnly: automatic syncs wait for Wi-Fi; a tap on "Sync now" goes straight away. */ |
-| [`doWork`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L39) |  | Connects (rediscovering the computer if its address changed), runs the engine with progress, saves the result; a 401 unpairs. |
-| [`fail`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L72) |  | Saves and returns a failure message. |
-| [`notify`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L74) |  | Updates the foreground notification. |
-| [`info`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L78) |  | Foreground notification with progress. |
+| [`enqueue`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L32) |  | wifiOnly: automatic syncs wait for Wi-Fi; a tap on "Sync now" goes straight away. */ only: sync just this computer (slot id); otherwise all of them. */ |
+| [`doWork`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L40) |  | Syncs every paired computer (or one): round 1 visits each, round 2 passes later computers' changes back to earlier ones; saves a summary. |
+| [`One`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L77) | class | Result of syncing one computer: ok (with counts) or failed (with a message). |
+| [`syncOne`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L80) |  | Finds the computer on any of its addresses and runs one sync with it. */ |
+| [`fail1`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L107) |  | Records a computer's failure on its slot. |
+| [`notify`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L112) |  | Updates the foreground notification. |
+| [`info`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L116) |  | Foreground notification with progress. |
 
 #### [`ui/Components.kt`](android/app/src/main/java/dev/pulse/player/ui/Components.kt)
 
@@ -1180,30 +1254,59 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Centered`](android/app/src/main/java/dev/pulse/player/ui/SearchScreen.kt#L135) |  | Centered column helper. |
 | [`ResultRow`](android/app/src/main/java/dev/pulse/player/ui/SearchScreen.kt#L143) |  | One search result with its download button state. |
 
+#### [`ui/ShareScreen.kt`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt)
+
+| Name | | What it does |
+|---|---|---|
+| [`ShareState`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L46) | class | Phone-to-phone screen state: idle, starting, hosting (code, guest, activity), joining (progress), finished. |
+| [`Idle`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L47) | class | Choosing host or join. |
+| [`Starting`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L48) | class | Starting the host server. |
+| [`Hosting`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L49) | class | Showing the code; waiting for or serving the other phone. |
+| [`Joining`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L50) | class | Syncing with a hosting phone. |
+| [`Finished`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L51) | class | The result line. |
+| [`ShareViewModel`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L55) | class | Phone-to-phone: host a one-time session (merge everything, or send a selection) or join one. */ |
+| [`startDiscovery`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L68) |  | Looks for phones hosting a session (`_pulse-share._tcp`). |
+| [`host`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L70) |  | Starts a PhoneHost on AndroidSyncLocal (selection mapped from track ids to sync keys) and announces it with NSD. |
+| [`stopHost`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L95) |  | Stops the server and the announcement. |
+| [`reset`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L96) |  | Back to the start. |
+| [`join`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L99) |  | Joins a session; returns an error message or null. */ |
+| [`onCleared`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L121) |  | Stops hosting and discovery when the screen goes away. |
+| [`localAddresses`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L123) |  | This phone's IPv4 addresses, shown for manual joining. |
+| [`ShareScreen`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L130) |  | Phone to phone: host (merge or send a selection) or join a nearby phone; keeps the screen on during a session. |
+| [`Choice`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L216) |  | A big host option row. |
+| [`SelectionPicker`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L224) |  | Pick playlists and songs to send (songs in picked playlists are included automatically). |
+| [`PickRow`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L259) |  | A checkbox row in the picker. |
+| [`JoinDialog`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L268) |  | Type the code shown on the hosting phone. |
+| [`ShareManualDialog`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L297) |  | Type a hosting phone's address:port when discovery doesn't find it. |
+
 #### [`ui/SyncScreen.kt`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt)
 
 | Name | | What it does |
 |---|---|---|
 | [`SyncUi`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L43) | class | Sync job state for the screen. |
-| [`SyncViewModel`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L45) | class | Pairing, discovery, sync job progress and preferences. |
-| [`startDiscovery`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L65) |  | Starts looking for computers over mDNS. |
-| [`onCleared`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L66) |  | Stops discovery. |
-| [`pair`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L69) |  | Returns an error message, or null on success (then starts the first sync). */ |
-| [`syncNow`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L80) |  | Enqueues a sync right away. |
-| [`unpair`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L81) |  | Forgets the computer. |
-| [`addAddress`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L84) |  | Adds an address (Tailscale IP or name, a new IP…) and checks it right away. No pairing code: the computer must prove itself. */ |
-| [`removeAddress`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L95) |  | Removes an alternative address and refreshes the list. |
-| [`setAuto`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L96) |  | Toggles automatic sync on launch. |
-| [`SyncScreen`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L100) |  | Paired: status, progress, sync now, auto, unpair. Unpaired: instructions, discovered computers, manual address. |
-| [`CodeDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L211) |  | 6-digit code entry; pairs and starts the first sync. |
-| [`AddressDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L242) |  | Dialog for typing an extra address (Tailscale IP/name or host:port). |
-| [`ManualDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L263) |  | host:port entry when discovery doesn't find the computer. |
+| [`SyncViewModel`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L45) | class | Paired computers, pairing more, discovery, sync job progress, addresses and preferences. |
+| [`reload`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L55) |  | Re-reads slots and the last summary after a sync. |
+| [`startDiscovery`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L66) |  | Starts looking for computers over mDNS. |
+| [`onCleared`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L67) |  | Stops discovery. |
+| [`pair`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L70) |  | Returns an error message, or null on success (then syncs with the new computer). */ |
+| [`syncAll`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L81) |  | Syncs with every paired computer. |
+| [`syncOne`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L82) |  | Syncs with one computer. |
+| [`unpair`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L83) |  | Forgets one computer. |
+| [`makeMain`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L84) |  | Moves a computer to the top. |
+| [`addAddress`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L87) |  | Adds an address (Tailscale IP or name, a new IP…) and checks it right away. No pairing code: the computer must prove itself. */ |
+| [`removeAddress`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L98) |  | Removes an alternative address and refreshes the list. |
+| [`setAuto`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L99) |  | Toggles automatic sync on launch. |
+| [`SyncScreen`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L103) |  | Sync all, one card per computer, pair another, auto-sync, and the way into Phone to phone. Unpaired: instructions, discovered computers, manual address. |
+| [`ComputerCard`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L209) |  | One paired computer: status, last result, and (expanded) addresses, sync just this one, make main, unpair. |
+| [`CodeDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L256) |  | 6-digit code entry; pairs and starts the first sync. |
+| [`AddressDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L287) |  | Dialog for typing an extra address (Tailscale IP/name or host:port). |
+| [`ManualDialog`](android/app/src/main/java/dev/pulse/player/ui/SyncScreen.kt#L308) |  | host:port entry when discovery doesn't find the computer. |
 
 #### [`ui/theme/Theme.kt`](android/app/src/main/java/dev/pulse/player/ui/theme/Theme.kt)
 
 | Name | | What it does |
 |---|---|---|
-| [`PulseTheme`](android/app/src/main/java/dev/pulse/player/ui/theme/Theme.kt#L43) |  | Dark Material 3 colour scheme and type scale. |
+| [`PulseTheme`](android/app/src/main/java/dev/pulse/player/ui/theme/Theme.kt#L44) |  | Dark Material 3 colour scheme and type scale. |
 
 ### iPhone
 
@@ -1321,21 +1424,21 @@ Every function and class, by file. Click a name to jump to its line.
 | Name | | What it does |
 |---|---|---|
 | [`AppModel`](ios/Pulse/PulseApp.swift#L5) | class | Everything the views share. |
-| [`say`](ios/Pulse/PulseApp.swift#L23) |  | Shows a toast at the top for ~2.6 s. |
-| [`delete`](ios/Pulse/PulseApp.swift#L29) |  | Deletes songs: drops them from the play queue, then removes files and playlist entries. |
-| [`foreground`](ios/Pulse/PulseApp.swift#L35) |  | App came to the foreground: pick up dropped files, then sync if it's been a while. |
-| [`PulseApp`](ios/Pulse/PulseApp.swift#L46) | class | App entry: builds the AppModel (or a seeded demo one with `-demo`), imports files opened in Pulse, and runs `foreground()` whenever the app becomes active. |
+| [`say`](ios/Pulse/PulseApp.swift#L25) |  | Shows a toast at the top for ~2.6 s. |
+| [`delete`](ios/Pulse/PulseApp.swift#L31) |  | Deletes songs: drops them from the play queue, then removes files and playlist entries. |
+| [`foreground`](ios/Pulse/PulseApp.swift#L37) |  | App came to the foreground: pick up dropped files, then sync if it's been a while. |
+| [`PulseApp`](ios/Pulse/PulseApp.swift#L48) | class | App entry: builds the AppModel (or a seeded demo one with `-demo`), imports files opened in Pulse, and runs `foreground()` whenever the app becomes active. |
 
 #### [`Sync/Discovery.swift`](ios/Pulse/Sync/Discovery.swift)
 
 | Name | | What it does |
 |---|---|---|
-| [`Discovery`](ios/Pulse/Sync/Discovery.swift#L6) | class | Finds Pulse on your computer with Bonjour (_pulse._tcp, published by the desktop hub). |
-| [`Found`](ios/Pulse/Sync/Discovery.swift#L7) | class | A Pulse computer on the network: name, IPv4 address, port. |
-| [`start`](ios/Pulse/Sync/Discovery.swift#L13) |  | Starts browsing for `_pulse._tcp` (triggers the Local Network prompt the first time). |
-| [`stop`](ios/Pulse/Sync/Discovery.swift#L27) |  | Stops browsing and pending lookups. |
-| [`update`](ios/Pulse/Sync/Discovery.swift#L32) |  | Drops vanished computers and resolves new ones. |
-| [`resolve`](ios/Pulse/Sync/Discovery.swift#L39) |  | Opens a throwaway TCP connection to learn the service's IPv4 address and port. |
+| [`Discovery`](ios/Pulse/Sync/Discovery.swift#L7) | class | Finds Pulse with Bonjour: computers (_pulse._tcp, published by the desktop hub) by default, or phones hosting a phone-to-phone session (`Discovery.shareType`). |
+| [`Found`](ios/Pulse/Sync/Discovery.swift#L13) | class | A Pulse computer on the network: name, IPv4 address, port. |
+| [`start`](ios/Pulse/Sync/Discovery.swift#L19) |  | Starts browsing for `_pulse._tcp` (triggers the Local Network prompt the first time). |
+| [`stop`](ios/Pulse/Sync/Discovery.swift#L33) |  | Stops browsing and pending lookups. |
+| [`update`](ios/Pulse/Sync/Discovery.swift#L38) |  | Drops vanished computers and resolves new ones. |
+| [`resolve`](ios/Pulse/Sync/Discovery.swift#L45) |  | Opens a throwaway TCP connection to learn the service's IPv4 address and port. |
 
 #### [`Sync/Keychain.swift`](ios/Pulse/Sync/Keychain.swift)
 
@@ -1344,6 +1447,50 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Keychain`](ios/Pulse/Sync/Keychain.swift#L5) | class | The pairing token lives in the Keychain (this device only). |
 | [`get`](ios/Pulse/Sync/Keychain.swift#L7) |  | Reads a string from the Keychain. |
 | [`set`](ios/Pulse/Sync/Keychain.swift#L14) |  | Writes (or with nil, deletes) a string in the Keychain, this device only. |
+
+#### [`Sync/PhoneHost.swift`](ios/Pulse/Sync/PhoneHost.swift)
+
+| Name | | What it does |
+|---|---|---|
+| [`PhoneHost`](ios/Pulse/Sync/PhoneHost.swift#L12) | class | A phone hosting a phone-to-phone session: a small HTTP server speaking the desktop hub's protocol (hello, pair, manifest, file and art GET/PUT, merge, done), so the other phone (iPhone or Android) runs its normal SyncEngine against it. One guest per session, a fresh 6-digit code, and it ends when the guest is done. iOS only keeps it running while Pulse is open on screen. merge: both phones end up with everything (likes, lyrics, playlists: newest wins). send: only the chosen songs/playlists go to the guest; nothing comes back and likes/plays stay separate. |
+| [`Mode`](ios/Pulse/Sync/PhoneHost.swift#L13) | class | Session kind: merge (both ways) or send (a selection, one way). |
+| [`Selection`](ios/Pulse/Sync/PhoneHost.swift#L14) | class | What a send session shares: song keys and playlist ids. |
+| [`Event`](ios/Pulse/Sync/PhoneHost.swift#L15) | class | What the host UI hears: ready (port), joined, activity, finished, failed. |
+| [`start`](ios/Pulse/Sync/PhoneHost.swift#L38) |  | Starts listening (any free port) and advertises the session on the Wi-Fi as `_pulse-share._tcp`. |
+| [`stop`](ios/Pulse/Sync/PhoneHost.swift#L58) |  | Stops listening. |
+| [`Request`](ios/Pulse/Sync/PhoneHost.swift#L61) | class | MARK: HTTP plumbing |
+| [`Response`](ios/Pulse/Sync/PhoneHost.swift#L62) | class | An answer: JSON, a file (streamed) or bytes. |
+| [`Fail`](ios/Pulse/Sync/PhoneHost.swift#L63) | class | An error answer with a status code. |
+| [`receive`](ios/Pulse/Sync/PhoneHost.swift#L65) |  | Awaits the next bytes from a connection. |
+| [`send`](ios/Pulse/Sync/PhoneHost.swift#L74) |  | Awaits sending bytes on a connection. |
+| [`serve`](ios/Pulse/Sync/PhoneHost.swift#L80) |  | One connection: reads headers, streams PUT bodies to a temp file (JSON bodies to memory), routes, answers, closes. |
+| [`respond`](ios/Pulse/Sync/PhoneHost.swift#L123) |  | Writes the status line, headers and body (files in 256 KiB chunks). |
+| [`json`](ios/Pulse/Sync/PhoneHost.swift#L139) |  | Any JSON object → Data. |
+| [`ok`](ios/Pulse/Sync/PhoneHost.swift#L140) |  | {"ok": true}. |
+| [`encode`](ios/Pulse/Sync/PhoneHost.swift#L141) |  | Encodable → JSON response. |
+| [`route`](ios/Pulse/Sync/PhoneHost.swift#L144) |  | MARK: routes |
+| [`pair`](ios/Pulse/Sync/PhoneHost.swift#L179) |  | Checks the session code (8 tries, one guest) and issues a session token. |
+| [`allowed`](ios/Pulse/Sync/PhoneHost.swift#L190) |  | In a send session, only shared songs can be downloaded. |
+| [`ManifestOut`](ios/Pulse/Sync/PhoneHost.swift#L192) | class | The manifest this phone serves. |
+| [`manifest`](ios/Pulse/Sync/PhoneHost.swift#L193) |  | This phone's songs and playlists; for send only the selection, with likes and plays zeroed. |
+| [`UploadMeta`](ios/Pulse/Sync/PhoneHost.swift#L211) | class | Tags sent with an upload in X-Pulse-Meta. |
+| [`receiveFile`](ios/Pulse/Sync/PhoneHost.swift#L212) |  | PUT /file (merge only): checks the length and adds the song. |
+| [`MergeIn`](ios/Pulse/Sync/PhoneHost.swift#L231) | class | POST /merge body. |
+| [`MergeOut`](ios/Pulse/Sync/PhoneHost.swift#L232) | class | POST /merge reply. |
+| [`merge`](ios/Pulse/Sync/PhoneHost.swift#L233) |  | Same rules as the hub: newest likes/lyrics, max plays, playlists with tombstones; applied here and returned. |
+| [`localIPv4Addresses`](ios/Pulse/Sync/PhoneHost.swift#L247) |  | This phone's IPv4 addresses (shown so the other phone can type one if discovery doesn't find it). |
+
+#### [`Sync/ShareManager.swift`](ios/Pulse/Sync/ShareManager.swift)
+
+| Name | | What it does |
+|---|---|---|
+| [`ShareManager`](ios/Pulse/Sync/ShareManager.swift#L7) | class | Phone-to-phone: host a one-time session (merge everything, or send a selection) or join one. |
+| [`State`](ios/Pulse/Sync/ShareManager.swift#L8) | class | Phone-to-phone screen state: idle, starting, hosting, joining, finished. |
+| [`host`](ios/Pulse/Sync/ShareManager.swift#L24) |  | Starts hosting. For `.send`, `songs` are library track ids and `playlists` playlist ids. |
+| [`handle`](ios/Pulse/Sync/ShareManager.swift#L40) |  | Turns host events into screen state. |
+| [`stopHost`](ios/Pulse/Sync/ShareManager.swift#L61) |  | Stops the server and lets the screen sleep again. |
+| [`reset`](ios/Pulse/Sync/ShareManager.swift#L62) |  | Back to the start. |
+| [`join`](ios/Pulse/Sync/ShareManager.swift#L65) |  | Joins a session; throws with a message for the pairing step, then runs in the background. |
 
 #### [`Sync/SyncAPI.swift`](ios/Pulse/Sync/SyncAPI.swift)
 
@@ -1355,20 +1502,21 @@ Every function and class, by file. Click a name to jump to its line.
 | [`check`](ios/Pulse/Sync/SyncAPI.swift#L30) |  | Throws a SyncError (with the hub's message) for non-2xx replies. |
 | [`send`](ios/Pulse/Sync/SyncAPI.swift#L38) |  | Sends a request and decodes the JSON reply. |
 | [`post`](ios/Pulse/Sync/SyncAPI.swift#L42) |  | POSTs a JSON body and decodes the reply. |
-| [`Hello`](ios/Pulse/Sync/SyncAPI.swift#L49) | class | GET /api/hello: app id, protocol, computer name, version and features. |
-| [`hello`](ios/Pulse/Sync/SyncAPI.swift#L51) |  | Checks the address really is Pulse. |
-| [`pair`](ios/Pulse/Sync/SyncAPI.swift#L57) |  | Returns (token, computer name). |
-| [`verify`](ios/Pulse/Sync/SyncAPI.swift#L64) |  | Asks the computer to prove it holds this phone's pairing, without sending the token. Returns the computer's name. |
-| [`manifest`](ios/Pulse/Sync/SyncAPI.swift#L73) |  | Fetches the computer's library listing. |
-| [`download`](ios/Pulse/Sync/SyncAPI.swift#L76) |  | Streams a song to a temp file (no memory spike for long mixes). |
-| [`downloadArt`](ios/Pulse/Sync/SyncAPI.swift#L82) |  | Fetches a song's cover art (false if there is none). |
-| [`upload`](ios/Pulse/Sync/SyncAPI.swift#L87) |  | PUTs a song file, with its tags in the base64 `X-Pulse-Meta` header. |
-| [`uploadArt`](ios/Pulse/Sync/SyncAPI.swift#L96) |  | PUTs cover art for a song the computer already has. |
-| [`merge`](ios/Pulse/Sync/SyncAPI.swift#L102) |  | Sends this phone's likes/lyrics/playlists; returns the merged result. |
-| [`Queued`](ios/Pulse/Sync/SyncAPI.swift#L108) | class | Remote downloads & search: run by the computer's downloader. |
-| [`requestDownload`](ios/Pulse/Sync/SyncAPI.swift#L109) |  | POST /api/download: asks the computer to download a link. |
-| [`jobs`](ios/Pulse/Sync/SyncAPI.swift#L113) |  | GET /api/jobs: the computer's download queue. |
-| [`search`](ios/Pulse/Sync/SyncAPI.swift#L117) |  | POST /api/search: search YouTube/SoundCloud on the computer. |
+| [`Hello`](ios/Pulse/Sync/SyncAPI.swift#L50) | class | `kind` is "phone" for a phone hosting a session, whose `mode` is "merge" or "send". |
+| [`hello`](ios/Pulse/Sync/SyncAPI.swift#L52) |  | Checks the address really is Pulse. |
+| [`pair`](ios/Pulse/Sync/SyncAPI.swift#L58) |  | Returns (token, computer name). |
+| [`verify`](ios/Pulse/Sync/SyncAPI.swift#L65) |  | Asks the computer to prove it holds this phone's pairing, without sending the token. Returns the computer's name. |
+| [`manifest`](ios/Pulse/Sync/SyncAPI.swift#L74) |  | Fetches the computer's library listing. |
+| [`download`](ios/Pulse/Sync/SyncAPI.swift#L77) |  | Streams a song to a temp file (no memory spike for long mixes). |
+| [`downloadArt`](ios/Pulse/Sync/SyncAPI.swift#L83) |  | Fetches a song's cover art (false if there is none). |
+| [`upload`](ios/Pulse/Sync/SyncAPI.swift#L88) |  | PUTs a song file, with its tags in the base64 `X-Pulse-Meta` header. |
+| [`uploadArt`](ios/Pulse/Sync/SyncAPI.swift#L97) |  | PUTs cover art for a song the computer already has. |
+| [`merge`](ios/Pulse/Sync/SyncAPI.swift#L103) |  | Sends this phone's likes/lyrics/playlists; returns the merged result. |
+| [`done`](ios/Pulse/Sync/SyncAPI.swift#L109) |  | Tells a hosting phone the session is over (it shows the result and closes). |
+| [`Queued`](ios/Pulse/Sync/SyncAPI.swift#L116) | class | Remote downloads & search: run by the computer's downloader. |
+| [`requestDownload`](ios/Pulse/Sync/SyncAPI.swift#L117) |  | POST /api/download: asks the computer to download a link. |
+| [`jobs`](ios/Pulse/Sync/SyncAPI.swift#L121) |  | GET /api/jobs: the computer's download queue. |
+| [`search`](ios/Pulse/Sync/SyncAPI.swift#L125) |  | POST /api/search: search YouTube/SoundCloud on the computer. |
 
 #### [`Sync/SyncEngine.swift`](ios/Pulse/Sync/SyncEngine.swift)
 
@@ -1383,47 +1531,60 @@ Every function and class, by file. Click a name to jump to its line.
 | [`saveIncoming`](ios/Pulse/Sync/SyncEngine.swift#L11) |  | Adds a received song to the library. |
 | [`applyMeta`](ios/Pulse/Sync/SyncEngine.swift#L12) |  | Applies merged likes/lyrics/plays. |
 | [`applyPlaylists`](ios/Pulse/Sync/SyncEngine.swift#L13) |  | Applies merged playlists. |
-| [`SyncProgress`](ios/Pulse/Sync/SyncEngine.swift#L16) | class | Current phase and counts, shown in the Computer tab. |
-| [`SyncResult`](ios/Pulse/Sync/SyncEngine.swift#L18) | class | What a sync did, with a one-line summary. |
-| [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L33) | class | One sync, same steps as Android's SyncEngine: compare → receive → send → merge likes, lyrics & playlists. Song deletions never sync, so nothing is ever lost. |
-| [`run`](ios/Pulse/Sync/SyncEngine.swift#L37) |  | One sync: manifest → receive missing songs → send songs the computer lacks → merge meta and playlists. |
-| [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L86) | class | SyncLocal backed by the app's Library. |
-| [`key`](ios/Pulse/Sync/SyncEngine.swift#L91) |  | Sync key per track: its source id for downloads, else a content hash (computed once, off the main thread, then cached). |
-| [`keyed`](ios/Pulse/Sync/SyncEngine.swift#L98) |  | All songs whose files exist, with their keys (duplicates of the same file dropped). |
-| [`track`](ios/Pulse/Sync/SyncEngine.swift#L105) |  | Finds a local song by sync key. |
-| [`tracks`](ios/Pulse/Sync/SyncEngine.swift#L107) |  | Songs with keys, sizes and meta in wire form (hashing is done once and cached). |
-| [`playlists`](ios/Pulse/Sync/SyncEngine.swift#L116) |  | Playlists with song ids mapped to sync keys. |
-| [`audioFile`](ios/Pulse/Sync/SyncEngine.swift#L122) |  | Finds the song file by sync key. |
-| [`art`](ios/Pulse/Sync/SyncEngine.swift#L123) |  | Reads a song's art for upload. |
-| [`tempFile`](ios/Pulse/Sync/SyncEngine.swift#L127) |  | A unique temp path for incoming audio/art. |
-| [`saveIncoming`](ios/Pulse/Sync/SyncEngine.swift#L130) |  | Moves a received song into the Pulse folder and adds it with its likes, lyrics and art (id from `idForKey`). |
-| [`applyMeta`](ios/Pulse/Sync/SyncEngine.swift#L147) |  | Writes the merged likes, lyrics, offsets and play counts back onto local songs. |
-| [`applyPlaylists`](ios/Pulse/Sync/SyncEngine.swift#L157) |  | Writes merged playlists (keys → local ids), keeping tombstones. |
+| [`attachArt`](ios/Pulse/Sync/SyncEngine.swift#L15) |  | Attaches cover art to a song that's already here (art uploaded by another phone). |
+| [`SyncProgress`](ios/Pulse/Sync/SyncEngine.swift#L18) | class | Current phase and counts, shown in the Computer tab. |
+| [`SyncResult`](ios/Pulse/Sync/SyncEngine.swift#L20) | class | What a sync did, with a one-line summary. |
+| [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L35) | class | One sync, same steps as Android's SyncEngine: compare → receive → send → merge likes, lyrics & playlists. Song deletions never sync, so nothing is ever lost. |
+| [`run`](ios/Pulse/Sync/SyncEngine.swift#L41) |  | receiveOnly: a phone sharing a selection ("send" session): take its songs and playlists, send nothing back, and keep this phone's own likes and play counts. |
+| [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L95) | class | SyncLocal backed by the app's Library. |
+| [`key`](ios/Pulse/Sync/SyncEngine.swift#L100) |  | Sync key per track: its source id for downloads, else a content hash (computed once, off the main thread, then cached). |
+| [`keyed`](ios/Pulse/Sync/SyncEngine.swift#L107) |  | All songs whose files exist, with their keys (duplicates of the same file dropped). |
+| [`track`](ios/Pulse/Sync/SyncEngine.swift#L114) |  | Finds a local song by sync key. |
+| [`tracks`](ios/Pulse/Sync/SyncEngine.swift#L116) |  | Songs with keys, sizes and meta in wire form (hashing is done once and cached). |
+| [`playlists`](ios/Pulse/Sync/SyncEngine.swift#L125) |  | Playlists with song ids mapped to sync keys. |
+| [`audioFile`](ios/Pulse/Sync/SyncEngine.swift#L131) |  | Finds the song file by sync key. |
+| [`art`](ios/Pulse/Sync/SyncEngine.swift#L132) |  | Reads a song's art for upload. |
+| [`tempFile`](ios/Pulse/Sync/SyncEngine.swift#L136) |  | A unique temp path for incoming audio/art. |
+| [`saveIncoming`](ios/Pulse/Sync/SyncEngine.swift#L139) |  | Moves a received song into the Pulse folder and adds it with its likes, lyrics and art (id from `idForKey`). |
+| [`attachArt`](ios/Pulse/Sync/SyncEngine.swift#L156) |  | Attaches art uploaded by another phone. |
+| [`applyMeta`](ios/Pulse/Sync/SyncEngine.swift#L162) |  | Writes the merged likes, lyrics, offsets and play counts back onto local songs. |
+| [`applyPlaylists`](ios/Pulse/Sync/SyncEngine.swift#L172) |  | Writes merged playlists (keys → local ids), keeping tombstones. |
 
 #### [`Sync/SyncManager.swift`](ios/Pulse/Sync/SyncManager.swift)
 
 | Name | | What it does |
 |---|---|---|
-| [`SyncManager`](ios/Pulse/Sync/SyncManager.swift#L7) | class | Pairing, syncing and the computer's downloads, as seen from the iPhone. |
-| [`Endpoint`](ios/Pulse/Sync/SyncManager.swift#L9) | class | One way to reach the computer. `kind`: lan, tailscale, other (learned from the computer) or nil; `manual` if you typed it. |
-| [`Pairing`](ios/Pulse/Sync/SyncManager.swift#L17) | class | The paired computer: the address in use, the alternatives, and its name (the token is in the Keychain). |
-| [`pair`](ios/Pulse/Sync/SyncManager.swift#L62) |  | MARK: pairing |
-| [`forget`](ios/Pulse/Sync/SyncManager.swift#L74) |  | Unpairs: drops the token and address. |
-| [`save`](ios/Pulse/Sync/SyncManager.swift#L80) |  | Stores the pairing (address list included) in UserDefaults. |
-| [`use`](ios/Pulse/Sync/SyncManager.swift#L95) |  | Makes an address the one in use; the old one stays as an alternative. |
-| [`addAddress`](ios/Pulse/Sync/SyncManager.swift#L103) |  | Adds an address by hand ("100.101.2.3", "my-pc.tailnet.ts.net:47800"). Port defaults to the current one. |
-| [`removeAddress`](ios/Pulse/Sync/SyncManager.swift#L117) |  | Forgets an alternative address. |
-| [`learn`](ios/Pulse/Sync/SyncManager.swift#L123) |  | Remembers the addresses the computer reported (Tailscale etc.), so they work later away from home. Typed ones are kept. |
-| [`connect`](ios/Pulse/Sync/SyncManager.swift#L134) |  | Finds an address where the paired computer answers, trying all of them at once. Each one must prove it holds this phone's pairing (`/api/verify`) before the token is ever sent there, so adding an address needs no new code: a different machine at that address can't answer. |
-| [`refresh`](ios/Pulse/Sync/SyncManager.swift#L164) |  | Checks the computer is reachable (on any of its addresses) and what it can do. |
-| [`sync`](ios/Pulse/Sync/SyncManager.swift#L167) |  | MARK: sync |
-| [`syncIfStale`](ios/Pulse/Sync/SyncManager.swift#L172) |  | Syncs unless the last one was under 2 minutes ago. |
-| [`cancelSync`](ios/Pulse/Sync/SyncManager.swift#L176) |  | Stops a running sync (finished songs stay). |
-| [`runSync`](ios/Pulse/Sync/SyncManager.swift#L178) |  | Runs SyncEngine with progress, keeps the screen awake, maps errors to friendly text (401 → unpair), and re-runs if another sync was requested meanwhile. |
-| [`requestDownload`](ios/Pulse/Sync/SyncManager.swift#L213) |  | MARK: remote downloads & search |
-| [`search`](ios/Pulse/Sync/SyncManager.swift#L221) |  | Searches through the computer. |
-| [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L226) |  | Refreshes the computer's download list; when a job newly finishes with songs saved, starts a sync to bring them over. |
-| [`startPolling`](ios/Pulse/Sync/SyncManager.swift#L241) |  | Polls while the computer has active downloads (and briefly after), then stops. |
+| [`SyncManager`](ios/Pulse/Sync/SyncManager.swift#L7) | class | Every computer this iPhone is paired with, syncing with all of them, and their downloads. |
+| [`Endpoint`](ios/Pulse/Sync/SyncManager.swift#L9) | class | One way to reach a computer. `kind`: lan, tailscale, other (learned from the computer) or nil; `manual` if you typed it. |
+| [`Computer`](ios/Pulse/Sync/SyncManager.swift#L18) | class | A paired computer ("slot"): the address in use, alternatives, its name and last result. Its token is in the Keychain. |
+| [`use`](ios/Pulse/Sync/SyncManager.swift#L28) |  | Makes an address the one in use; the old one stays as an alternative. |
+| [`learn`](ios/Pulse/Sync/SyncManager.swift#L35) |  | Remembers the addresses the computer reported (Tailscale etc.); typed ones are kept. |
+| [`Status`](ios/Pulse/Sync/SyncManager.swift#L45) | class | What we know about a computer right now (not saved). |
+| [`LegacyPairing`](ios/Pulse/Sync/SyncManager.swift#L48) | class | Pulse 1.1 saved one pairing like this. |
+| [`api`](ios/Pulse/Sync/SyncManager.swift#L77) |  | HTTP client for one computer at its current address, with its token. |
+| [`keychainToken`](ios/Pulse/Sync/SyncManager.swift#L91) |  | A slot's token from the Keychain. |
+| [`migrate`](ios/Pulse/Sync/SyncManager.swift#L94) |  | Turns Pulse 1.1's single pairing into the first slot. |
+| [`save`](ios/Pulse/Sync/SyncManager.swift#L108) |  | Stores the pairing (address list included) in UserDefaults. |
+| [`edit`](ios/Pulse/Sync/SyncManager.swift#L109) |  | Edits one slot and saves. |
+| [`computer`](ios/Pulse/Sync/SyncManager.swift#L113) |  | One slot by id. |
+| [`pair`](ios/Pulse/Sync/SyncManager.swift#L117) |  | MARK: pairing Pairs with a computer (another slot; pairing again with the same computer replaces its old slot). |
+| [`forget`](ios/Pulse/Sync/SyncManager.swift#L131) |  | Unpairs one computer: drops its slot, token and jobs. |
+| [`makeMain`](ios/Pulse/Sync/SyncManager.swift#L138) |  | Moves a computer to the top: it's tried first for downloads and searches. |
+| [`endpoints`](ios/Pulse/Sync/SyncManager.swift#L145) |  | MARK: addresses Every address to try for a computer: the one in use, alternatives, and what Bonjour sees on this Wi-Fi. |
+| [`addAddress`](ios/Pulse/Sync/SyncManager.swift#L156) |  | Adds an address by hand ("100.101.2.3", "my-pc.tailnet.ts.net:47800"). Port defaults to the current one. |
+| [`removeAddress`](ios/Pulse/Sync/SyncManager.swift#L163) |  | Forgets an alternative address. |
+| [`parseAddress`](ios/Pulse/Sync/SyncManager.swift#L165) |  | host[:port] (http:// and paths stripped) → Endpoint, or nil if it isn't an address. |
+| [`connect`](ios/Pulse/Sync/SyncManager.swift#L178) |  | Finds an address where this computer answers, trying all of them at once. Each must prove it holds this phone's pairing (`/api/verify`) before the token is ever sent there, so adding an address needs no new code: a different machine at that address can't answer. |
+| [`refresh`](ios/Pulse/Sync/SyncManager.swift#L208) |  | Checks every computer (on any of its addresses) and what each can do. |
+| [`sync`](ios/Pulse/Sync/SyncManager.swift#L215) |  | MARK: sync Syncs with every computer (or just one). Round 1 visits each in turn; round 2 passes what later computers sent on to the earlier ones, so every computer and this phone end up with the same music, likes and playlists. |
+| [`syncIfStale`](ios/Pulse/Sync/SyncManager.swift#L220) |  | Syncs unless the last one was under 2 minutes ago. |
+| [`cancelSync`](ios/Pulse/Sync/SyncManager.swift#L224) |  | Stops a running sync (finished songs stay). |
+| [`runSync`](ios/Pulse/Sync/SyncManager.swift#L226) |  | Syncs each computer in turn (round 2 passes later changes back), keeps the screen awake, records each computer's result, and sums up. |
+| [`worker`](ios/Pulse/Sync/SyncManager.swift#L292) |  | MARK: remote downloads & search (run by a computer: the main one if it answers, else any other) The computer that should do a download or search right now. |
+| [`requestDownload`](ios/Pulse/Sync/SyncManager.swift#L298) |  | Sends a link to the first computer that answers and can download (main first), then polls jobs. |
+| [`search`](ios/Pulse/Sync/SyncManager.swift#L306) |  | Searches through the first computer that answers (main first). |
+| [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L312) |  | Refreshes every reachable computer's download list; a job that newly finished with songs starts a sync with that computer. |
+| [`startPolling`](ios/Pulse/Sync/SyncManager.swift#L328) |  | Polls while a computer has active downloads (and briefly after), then stops. |
 
 #### [`Sync/SyncRules.swift`](ios/Pulse/Sync/SyncRules.swift)
 
@@ -1445,19 +1606,20 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Manifest`](ios/Pulse/Sync/SyncRules.swift#L127) | class | GET /api/manifest: the computer's songs and playlists. |
 | [`MergeResult`](ios/Pulse/Sync/SyncRules.swift#L128) | class | POST /api/merge reply: merged song meta and playlists. |
 | [`RemoteJob`](ios/Pulse/Sync/SyncRules.swift#L131) | class | A download running on the computer. |
-| [`SearchHit`](ios/Pulse/Sync/SyncRules.swift#L145) | class | A search hit found by the computer (YouTube / SoundCloud). |
+| [`SearchHit`](ios/Pulse/Sync/SyncRules.swift#L148) | class | A search hit found by the computer (YouTube / SoundCloud). |
 
 #### [`Views/ComputerView.swift`](ios/Pulse/Views/ComputerView.swift)
 
 | Name | | What it does |
 |---|---|---|
-| [`ComputerView`](ios/Pulse/Views/ComputerView.swift#L3) | class | Pairing (found computers, manual address), sync status and the computer's downloads. |
-| [`PairTarget`](ios/Pulse/Views/ComputerView.swift#L11) | class | A computer chosen to pair with. |
-| [`addresses`](ios/Pulse/Views/ComputerView.swift#L56) |  | The Addresses list: the one in use, alternatives (swipe to remove) and "Add address". |
-| [`status`](ios/Pulse/Views/ComputerView.swift#L116) |  | Connection dot, last sync result/progress and Sync now / Stop. |
-| [`icon`](ios/Pulse/Views/ComputerView.swift#L167) |  | Icon for a download state. |
-| [`PairSheet`](ios/Pulse/Views/ComputerView.swift#L173) | class | Enter the 6-digit code shown on the computer (and the address, when it wasn't found automatically). |
-| [`pair`](ios/Pulse/Views/ComputerView.swift#L218) |  | Parses the address (host[:port], http:// stripped) and pairs with the code. |
+| [`ComputerView`](ios/Pulse/Views/ComputerView.swift#L3) | class | Sync all, the list of computers, pairing another, downloads from every computer, and Phone to phone. |
+| [`PairTarget`](ios/Pulse/Views/ComputerView.swift#L10) | class | A computer chosen to pair with. |
+| [`row`](ios/Pulse/Views/ComputerView.swift#L70) |  | A computer row: name, MAIN badge, connection dot or last sync. |
+| [`icon`](ios/Pulse/Views/ComputerView.swift#L159) |  | Icon for a download state. |
+| [`ComputerDetail`](ios/Pulse/Views/ComputerView.swift#L165) | class | One computer: status, its addresses, sync just this one, make main, unpair. |
+| [`addresses`](ios/Pulse/Views/ComputerView.swift#L214) |  | A computer's Addresses: the one in use, alternatives (swipe to remove) and "Add address". |
+| [`PairSheet`](ios/Pulse/Views/ComputerView.swift#L238) | class | Enter the 6-digit code shown on the computer (and the address, when it wasn't found automatically). |
+| [`pair`](ios/Pulse/Views/ComputerView.swift#L284) |  | Parses the address if typed, then pairs with the code (adds a slot). |
 
 #### [`Views/LibraryView.swift`](ios/Pulse/Views/LibraryView.swift)
 
@@ -1513,6 +1675,21 @@ Every function and class, by file. Click a name to jump to its line.
 | [`runSearch`](ios/Pulse/Views/SearchView.swift#L104) |  | Searches YouTube or SoundCloud through the computer. |
 | [`send`](ios/Pulse/Views/SearchView.swift#L115) |  | Sends one link to the computer to download. |
 
+#### [`Views/ShareView.swift`](ios/Pulse/Views/ShareView.swift)
+
+| Name | | What it does |
+|---|---|---|
+| [`ShareView`](ios/Pulse/Views/ShareView.swift#L4) | class | Phone to phone: host a session (merge everything, or send a selection) or join one nearby. |
+| [`JoinTarget`](ios/Pulse/Views/ShareView.swift#L11) | class | A hosting phone to join. |
+| [`choice`](ios/Pulse/Views/ShareView.swift#L65) |  | A big host option row. |
+| [`hosting`](ios/Pulse/Views/ShareView.swift#L77) |  | The code, how to join, and the guest's progress. |
+| [`joining`](ios/Pulse/Views/ShareView.swift#L95) |  | Progress while syncing with a hosting phone. |
+| [`finished`](ios/Pulse/Views/ShareView.swift#L104) |  | The result and Done. |
+| [`SelectionPicker`](ios/Pulse/Views/ShareView.swift#L115) | class | Choose songs and playlists to send. |
+| [`row`](ios/Pulse/Views/ShareView.swift#L155) |  | A checkbox row in the picker. |
+| [`JoinSheet`](ios/Pulse/Views/ShareView.swift#L165) | class | Type the code shown on the hosting phone (and its address when it wasn't found automatically). |
+| [`join`](ios/Pulse/Views/ShareView.swift#L199) |  | Parses the address if typed, then joins with the code. |
+
 #### [`Views/Theme.swift`](ios/Pulse/Views/Theme.swift)
 
 | Name | | What it does |
@@ -1524,4 +1701,4 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Toast`](ios/Pulse/Views/Theme.swift#L49) | class | The capsule message shown at the top. |
 | [`EmptyState`](ios/Pulse/Views/Theme.swift#L59) | class | Icon + title + message for empty lists. |
 
-<sub>822 functions and classes indexed.</sub>
+<sub>949 functions and classes indexed.</sub>

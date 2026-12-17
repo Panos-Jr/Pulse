@@ -31,7 +31,6 @@ object SyncRules {
         return hex(mac.doFinal("pulse-verify:$nonce".toByteArray(Charsets.UTF_8)))
     }
 
-    /** Local id for a song received from the other device. */
     /** Newest wins per field group (same as the hub's mergeMeta); an unstamped "no lyrics" never beats real lyrics. */
     fun mergeMeta(a: WireTrack, b: WireTrack): WireTrack {
         val like = if (b.likedAt > a.likedAt) b else a
@@ -51,5 +50,6 @@ object SyncRules {
         return out.values.sortedBy { it.createdAt }
     }
 
+    /** Local id for a song received from the other device. */
     fun idForKey(key: String) = if (isSourceKey(key)) key else "Sync_$key"
 }
