@@ -32,5 +32,24 @@ object SyncRules {
     }
 
     /** Local id for a song received from the other device. */
+    /** Newest wins per field group (same as the hub's mergeMeta); an unstamped "no lyrics" never beats real lyrics. */
+    fun mergeMeta(a: WireTrack, b: WireTrack): WireTrack {
+        val like = if (b.likedAt > a.likedAt) b else a
+        fun has(t: WireTrack) = !t.lyricsSynced.isNullOrEmpty() || !t.lyricsPlain.isNullOrEmpty()
+        var lyr = if (b.lyricsAt > a.lyricsAt) b else a
+        val other = if (lyr === a) b else a
+        if (!has(lyr) && has(other) && lyr.lyricsAt <= 0) lyr = other
+        return a.copy(liked = like.liked, likedAt = like.likedAt, lyricsSynced = lyr.lyricsSynced?.ifEmpty { null }, lyricsPlain = lyr.lyricsPlain?.ifEmpty { null },
+            lyricsOffsetMs = lyr.lyricsOffsetMs, lyricsAt = lyr.lyricsAt, plays = maxOf(a.plays, b.plays))
+    }
+
+    /** Newest change (edit or deletion) wins; deletions stay as tombstones. */
+    fun mergePlaylists(local: List<WirePlaylist>, remote: List<WirePlaylist>): List<WirePlaylist> {
+        fun stamp(p: WirePlaylist) = maxOf(p.updatedAt, p.deletedAt ?: 0)
+        val out = LinkedHashMap<String, WirePlaylist>(); local.forEach { out.putIfAbsent(it.id, it) }
+        for (r in remote) { val l = out[r.id]; if (l == null || stamp(r) > stamp(l)) out[r.id] = r }
+        return out.values.sortedBy { it.createdAt }
+    }
+
     fun idForKey(key: String) = if (isSourceKey(key)) key else "Sync_$key"
 }

@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
             handleShare(intent)
             // Paired with a computer? Catch up quietly in the background (waits for Wi-Fi)
             val sp = dev.pulse.player.sync.SyncPrefs(this)
-            if (sp.paired != null && sp.autoSync) dev.pulse.player.sync.SyncWorker.enqueue(this, wifiOnly = true)
+            if (sp.computers.isNotEmpty() && sp.autoSync) dev.pulse.player.sync.SyncWorker.enqueue(this, wifiOnly = true)
         }
         setContent { PulseTheme { Root(vm) } }
     }

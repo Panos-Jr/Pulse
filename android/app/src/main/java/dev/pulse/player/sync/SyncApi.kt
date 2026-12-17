@@ -38,10 +38,13 @@ class SyncApi(val host: String, val port: Int, private val token: String? = null
         json()
     }
 
-    fun hello(): String = open("hello", timeout = 5_000).json().let {
+    fun hello(): String = info().optString("name", "Computer")
+    /** The full hello: name, kind ("phone" for a phone hosting a session), mode ("merge" or "send"), features. */
+    fun info(): JSONObject = open("hello", timeout = 5_000).json().also {
         if (it.optString("app") != "pulse") throw SyncError("That isn't Pulse")
-        it.optString("name", "Computer")
     }
+    /** Tells a hosting phone the session is over (it shows the result and closes). */
+    fun done(received: Int, sent: Int) = runCatching { postJson("done", JSONObject().put("received", received).put("sent", sent), timeout = 5_000) }
 
     /**
      * Asks the computer to prove it holds this phone's pairing, without sending the token (see the hub's verify()).

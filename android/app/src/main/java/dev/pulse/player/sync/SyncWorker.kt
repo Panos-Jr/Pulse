@@ -24,12 +24,13 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     companion object {
         const val UNIQUE = "pulse-sync"
         const val KEY_PHASE = "phase"; const val KEY_DONE = "done"; const val KEY_TOTAL = "total"
-        const val KEY_RESULT = "result"; const val KEY_ERROR = "error"
+        const val KEY_RESULT = "result"; const val KEY_ERROR = "error"; const val KEY_ONLY = "only"
         private const val CHANNEL = "sync"; private const val NOTIF = 7_101
 
         /** wifiOnly: automatic syncs wait for Wi-Fi; a tap on "Sync now" goes straight away. */
-        fun enqueue(ctx: Context, wifiOnly: Boolean = false) {
-            val req = OneTimeWorkRequestBuilder<SyncWorker>()
+        /** only: sync just this computer (slot id); otherwise all of them. */
+        fun enqueue(ctx: Context, wifiOnly: Boolean = false, only: String? = null) {
+            val req = OneTimeWorkRequestBuilder<SyncWorker>().setInputData(workDataOf(KEY_ONLY to only))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED).build())
                 .build()
             WorkManager.getInstance(ctx).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.KEEP, req)
@@ -39,37 +40,74 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     override suspend fun doWork(): Result {
         val app = applicationContext as PulseApp
         val prefs = SyncPrefs(app)
-        val paired = prefs.paired ?: return Result.failure(workDataOf(KEY_ERROR to "Not paired with a computer"))
-        runCatching { setForeground(info("Connecting to ${paired.name}…", 0, 0)) }
+        val only = inputData.getString(KEY_ONLY)
+        val list = prefs.computers.filter { only == null || it.id == only }
+        if (list.isEmpty()) return Result.failure(workDataOf(KEY_ERROR to "Not paired with a computer"))
+        runCatching { setForeground(info("Connecting…", 0, 0)) }
+
+        // Round 1 syncs each computer in turn; round 2 passes what later computers sent on to the earlier ones,
+        // so every computer (and this phone) ends up with the same music, likes and playlists.
+        val reached = mutableListOf<String>()
+        var received = 0; var sent = 0; val failed = mutableListOf<String>()
+        for (round in 1..2) {
+            val targets = if (round == 1) list else list.filter { it.id in reached }.dropLast(1)
+            if (round == 2 && targets.isEmpty()) break
+            for (c0 in targets) {
+                val c = prefs.computer(c0.id) ?: continue
+                when (val r = syncOne(app, prefs, c, list.size > 1)) {
+                    is One.Ok -> { if (round == 1) reached += c.id; received += r.result.received; sent += r.result.sent }
+                    is One.Failed -> if (round == 1) failed += "${c.name}: ${r.message}"
+                }
+            }
+        }
+        if (received > 0) LyricsWorker.enqueue(app, all = false)   // anything that arrived without lyrics
+        val summary = when {
+            reached.isEmpty() -> failed.joinToString("\n")
+            list.size == 1 -> prefs.computer(list[0].id)?.lastResult ?: ""
+            else -> buildString {
+                append("Synced with ${reached.size} of ${list.size} computers")
+                if (received > 0 || sent > 0) append(" · $received received, $sent sent")
+                if (failed.isNotEmpty()) append("\n" + failed.joinToString("\n"))
+            }
+        }
+        prefs.lastResult = summary
+        return if (reached.isEmpty()) Result.failure(workDataOf(KEY_ERROR to summary)) else Result.success(workDataOf(KEY_RESULT to summary))
+    }
+
+    private sealed class One { data class Ok(val result: SyncResult) : One(); data class Failed(val message: String) : One() }
+
+    /** Finds the computer on any of its addresses and runs one sync with it. */
+    private suspend fun syncOne(app: PulseApp, prefs: SyncPrefs, c: PairedComputer, several: Boolean): One {
+        val label = if (several) "${c.name}: " else ""
+        notify(info("${label}connecting…", 0, 0))
         // Try every known address at once (home IP, Tailscale, typed ones); if none answers, look the computer
         // up by name on this Wi-Fi (its IP may have changed). Each must prove it's the paired computer first.
-        val current = Endpoint(paired.host, paired.port)
-        var hit = SyncConnect.find(listOf(current) + prefs.extra, paired.token, current)
-        if (hit == null) Discovery.findOnce(app, paired.name)?.let { f -> hit = SyncConnect.find(listOf(Endpoint(f.host, f.port, "lan")), paired.token, null) }
-        val (endpoint, name) = hit ?: return fail(prefs, "Couldn't reach ${paired.name} on any of its addresses. Is Pulse open on it? Away from home, add its Tailscale address in Sync with computer → Addresses.")
-        prefs.use(endpoint)
-        if (name.isNotBlank() && name != paired.name) prefs.save(endpoint.host, endpoint.port, paired.token, name)
-        val api = SyncApi(endpoint.host, endpoint.port, paired.token)
+        var hit = SyncConnect.find(c.endpoints, c.token, c.current)
+        if (hit == null) Discovery.findOnce(app, c.name)?.let { f -> hit = SyncConnect.find(listOf(Endpoint(f.host, f.port, "lan")), c.token, null) }
+        val (endpoint, name) = hit ?: return fail1(prefs, c, "Couldn't reach it on any of its addresses. Is Pulse open on it? Away from home, add its Tailscale address.")
+        prefs.update(c.id) { it.use(endpoint).copy(name = name.ifBlank { it.name }) }
+        val api = SyncApi(endpoint.host, endpoint.port, c.token)
         return try {
             var last = 0L
             val r = SyncEngine(api, AndroidSyncLocal(app)).run { p ->
-                setProgressAsync(workDataOf(KEY_PHASE to p.phase, KEY_DONE to p.done, KEY_TOTAL to p.total))
+                setProgressAsync(workDataOf(KEY_PHASE to label + p.phase, KEY_DONE to p.done, KEY_TOTAL to p.total))
                 val now = System.currentTimeMillis()
-                if (now - last > 400) { last = now; notify(info(p.phase, p.done, p.total)) }
+                if (now - last > 400) { last = now; notify(info(label + p.phase, p.done, p.total)) }
             }
-            prefs.learn(r.addresses)
-            prefs.lastSync = System.currentTimeMillis(); prefs.lastResult = r.summary()
-            if (r.received > 0) LyricsWorker.enqueue(app, all = false)   // anything that arrived without lyrics
-            Result.success(workDataOf(KEY_RESULT to r.summary()))
+            prefs.update(c.id) { it.learn(r.addresses).copy(lastSync = System.currentTimeMillis(), lastResult = r.summary()) }
+            One.Ok(r)
         } catch (e: SyncError) {
-            if (e.code == 401) { prefs.forget(); fail(prefs, "${paired.name} no longer knows this phone. Pair again.") }
-            else fail(prefs, e.message ?: "Sync failed")
+            if (e.code == 401) { prefs.remove(c.id); One.Failed("it no longer knows this phone. Pair again.") }
+            else fail1(prefs, c, e.message ?: "Sync failed")
         } catch (e: Exception) {
-            fail(prefs, "Sync stopped: ${e.message ?: e.javaClass.simpleName}")
+            fail1(prefs, c, "Sync stopped: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
-    private fun fail(prefs: SyncPrefs, msg: String): Result { prefs.lastResult = msg; return Result.failure(workDataOf(KEY_ERROR to msg)) }
+    private fun fail1(prefs: SyncPrefs, c: PairedComputer, msg: String): One {
+        prefs.update(c.id) { it.copy(lastResult = msg) }
+        return One.Failed(msg)
+    }
 
     private fun notify(i: ForegroundInfo) = runCatching {
         applicationContext.getSystemService(NotificationManager::class.java).notify(NOTIF, i.notification)
@@ -79,7 +117,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) nm.createNotificationChannel(NotificationChannel(CHANNEL, "Sync", NotificationManager.IMPORTANCE_LOW))
         val n = NotificationCompat.Builder(applicationContext, CHANNEL).setSmallIcon(R.drawable.ic_note)
-            .setContentTitle("Syncing with your computer").setContentText(text).setOngoing(true).setSilent(true)
+            .setContentTitle("Pulse sync").setContentText(text).setOngoing(true).setSilent(true)
             .setProgress(total, done, total == 0).build()
         return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(NOTIF, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else ForegroundInfo(NOTIF, n)
     }

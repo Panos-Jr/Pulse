@@ -15,6 +15,8 @@ interface SyncLocal {
     suspend fun saveIncoming(t: WireTrack, audio: File, art: File?)
     suspend fun applyMeta(merged: List<WireTrack>)
     suspend fun applyPlaylists(merged: List<WirePlaylist>)
+    /** Attaches cover art to a song that's already here (art uploaded by the other phone). */
+    suspend fun attachArt(key: String, art: File) {}
 }
 
 data class SyncProgress(val phase: String, val done: Int = 0, val total: Int = 0)
@@ -36,14 +38,18 @@ data class SyncResult(val received: Int, val sent: Int, val playlists: Int, val 
  * merge likes, lyrics and playlists (newest edit wins). Song deletions never sync, so nothing is lost.
  */
 class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
-    suspend fun run(onProgress: (SyncProgress) -> Unit = {}): SyncResult {
+    /**
+     * receiveOnly: a phone sharing a selection ("send" session): take its songs and playlists, send nothing back,
+     * and keep this phone's own likes and play counts.
+     */
+    suspend fun run(receiveOnly: Boolean = false, onProgress: (SyncProgress) -> Unit = {}): SyncResult {
         onProgress(SyncProgress("Comparing libraries"))
         val remote = api.manifest()
         val mine = local.tracks()
         val myKeys = mine.mapTo(HashSet()) { it.key }
         val theirKeys = remote.tracks.mapTo(HashSet()) { it.key }
         val toGet = remote.tracks.filter { it.key !in myKeys }
-        val toSend = mine.filter { it.key !in theirKeys }
+        val toSend = if (receiveOnly) emptyList() else mine.filter { it.key !in theirKeys }
         val total = toGet.size + toSend.size
         var done = 0; var got = 0; var sent = 0; var failed = 0
 
@@ -76,6 +82,10 @@ class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
             done++
         }
 
+        if (receiveOnly) {
+            local.applyPlaylists(remote.playlists)
+            return SyncResult(got, 0, remote.playlists.count { it.deletedAt == null }, failed, remote.name)
+        }
         onProgress(SyncProgress("Merging likes, lyrics & playlists", done, total))
         val merged = api.merge(local.tracks(), local.playlists())
         local.applyMeta(merged.tracks)

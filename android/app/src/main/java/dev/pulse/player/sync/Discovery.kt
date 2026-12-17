@@ -12,8 +12,11 @@ import java.util.concurrent.ConcurrentLinkedQueue
 
 data class Computer(val name: String, val host: String, val port: Int)
 
-/** Finds Pulse on computers on the same Wi-Fi (mDNS service "_pulse._tcp"). */
-class Discovery(ctx: Context) {
+/**
+ * Finds Pulse on the same Wi-Fi: computers ("_pulse._tcp", the default) or phones hosting a
+ * phone-to-phone session (SHARE_TYPE).
+ */
+class Discovery(ctx: Context, private val type: String = COMPUTER_TYPE) {
     private val nsd = ctx.getSystemService(NsdManager::class.java)
     private val _found = MutableStateFlow<List<Computer>>(emptyList())
     val found = _found.asStateFlow()
@@ -32,7 +35,7 @@ class Discovery(ctx: Context) {
             override fun onServiceLost(s: NsdServiceInfo) { _found.value = _found.value.filter { it.name != s.serviceName } }
         }
         listener = l
-        runCatching { nsd.discoverServices("_pulse._tcp.", NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { listener = null }
+        runCatching { nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { listener = null }
     }
 
     fun stop() { listener?.let { runCatching { nsd.stopServiceDiscovery(it) } }; listener = null }
@@ -57,6 +60,9 @@ class Discovery(ctx: Context) {
     }
 
     companion object {
+        const val COMPUTER_TYPE = "_pulse._tcp."
+        const val SHARE_TYPE = "_pulse-share._tcp."
+
         /** Used when a paired computer's address changed. */
         suspend fun findOnce(ctx: Context, name: String): Computer? {
             val d = Discovery(ctx)
@@ -66,4 +72,23 @@ class Discovery(ctx: Context) {
             } finally { delay(50); d.stop() }
         }
     }
+}
+
+/** Announces a phone-to-phone session on the Wi-Fi so the other phone finds it. */
+class ShareAdvert(ctx: Context) {
+    private val nsd = ctx.getSystemService(NsdManager::class.java)
+    private var reg: NsdManager.RegistrationListener? = null
+    fun start(name: String, port: Int) {
+        stop()
+        val info = NsdServiceInfo().apply { serviceName = name; serviceType = Discovery.SHARE_TYPE; setPort(port) }
+        val l = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(i: NsdServiceInfo) {}
+            override fun onRegistrationFailed(i: NsdServiceInfo, code: Int) {}
+            override fun onServiceUnregistered(i: NsdServiceInfo) {}
+            override fun onUnregistrationFailed(i: NsdServiceInfo, code: Int) {}
+        }
+        reg = l
+        runCatching { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { reg = null }
+    }
+    fun stop() { reg?.let { runCatching { nsd.unregisterService(it) } }; reg = null }
 }

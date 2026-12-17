@@ -1,55 +1,44 @@
 package dev.pulse.player.sync
 
 import android.content.Context
-import org.json.JSONArray
 
-/** The paired computer. The token is only valid on your own network and can be revoked from the computer. */
+/**
+ * Paired computers (any number) and sync settings. The first computer is the "main" one.
+ * Tokens only work for this phone and can be revoked from each computer.
+ */
 class SyncPrefs(ctx: Context) {
     private val p = ctx.getSharedPreferences("sync", Context.MODE_PRIVATE)
-    data class Paired(val host: String, val port: Int, val token: String, val name: String)
 
-    val paired: Paired?
-        get() {
-            val token = p.getString("token", null) ?: return null
-            return Paired(p.getString("host", "")!!, p.getInt("port", 47800), token, p.getString("name", "Computer")!!)
-        }
-    fun save(host: String, port: Int, token: String, name: String) =
-        p.edit().putString("host", host).putInt("port", port).putString("token", token).putString("name", name).apply()
-    fun updateAddress(host: String, port: Int) = p.edit().putString("host", host).putInt("port", port).apply()
+    init { migrate() }
 
-    /** Other addresses for the computer (learned from it, or typed in). */
-    var extra: List<Endpoint>
-        get() = runCatching { JSONArray(p.getString("extra", "[]")).let { a -> (0 until a.length()).map { Endpoint.from(a.getJSONObject(it)) } } }.getOrDefault(emptyList())
-        set(v) = p.edit().putString("extra", JSONArray(v.map { it.toJson() }).toString()).apply()
-
-    /** Makes an address the one in use; the old one stays as an alternative. */
-    fun use(e: Endpoint) {
-        val cur = paired ?: return
-        if (e.id == "${cur.host}:${cur.port}") return
-        val old = Endpoint(cur.host, cur.port)
-        extra = listOf(old).filter { o -> extra.none { it.id == o.id } } + extra.filter { it.id != e.id }
-        updateAddress(e.host, e.port)
+    /** Pulse 1.1 kept one computer in separate keys: turn it into the first slot. */
+    private fun migrate() {
+        val token = p.getString("token", null) ?: return
+        val old = PairedComputer(
+            p.getString("host", "")!!, p.getInt("port", 47800), token, p.getString("name", "Computer")!!,
+            emptyList(), p.getLong("lastSync", 0), p.getString("lastResult", null),
+        ).let { c -> runCatching { org.json.JSONArray(p.getString("extra", "[]")) }.getOrNull()
+            ?.let { a -> c.copy(extra = (0 until a.length()).map { Endpoint.from(a.getJSONObject(it)) }) } ?: c }
+        p.edit().putString("computers", PairedComputer.listJson(PairedComputer.added(computers, old)))
+            .remove("token").remove("host").remove("port").remove("name").remove("extra").remove("lastSync").remove("lastResult").apply()
     }
-    fun addAddress(e: Endpoint) { val cur = paired ?: return; if (e.id != "${cur.host}:${cur.port}") extra = listOf(e) + extra.filter { it.id != e.id } }
-    fun removeAddress(e: Endpoint) { extra = extra.filter { it.id != e.id } }
-    /** Remembers what the computer reported (Tailscale etc.); typed addresses are kept. */
-    fun learn(addrs: List<Endpoint>) {
-        val cur = paired ?: return
-        if (addrs.isEmpty()) return
-        val learned = addrs.filter { it.id != "${cur.host}:${cur.port}" }.map { it.copy(manual = false) }
-        val manual = extra.filter { it.manual }
-        val next = manual + learned.filter { l -> manual.none { it.id == l.id } }
-        if (next != extra) extra = next
-    }
-    fun forget() = p.edit().remove("token").remove("extra").remove("lastSync").remove("lastResult").apply()
 
-    var lastSync: Long
-        get() = p.getLong("lastSync", 0)
-        set(v) = p.edit().putLong("lastSync", v).apply()
-    var lastResult: String?
-        get() = p.getString("lastResult", null)
-        set(v) = p.edit().putString("lastResult", v).apply()
+    var computers: List<PairedComputer>
+        get() = PairedComputer.listFrom(p.getString("computers", null))
+        set(v) = p.edit().putString("computers", PairedComputer.listJson(v)).apply()
+
+    fun computer(id: String) = computers.firstOrNull { it.id == id }
+    fun add(c: PairedComputer) { computers = PairedComputer.added(computers, c) }
+    fun update(id: String, change: (PairedComputer) -> PairedComputer) { computers = computers.map { if (it.id == id) change(it) else it } }
+    fun remove(id: String) { computers = computers.filter { it.id != id } }
+    /** Moves a computer to the top: it's tried first for everything. */
+    fun makeMain(id: String) { val all = computers; computers = all.filter { it.id == id } + all.filter { it.id != id } }
+
     var autoSync: Boolean
         get() = p.getBoolean("auto", true)
         set(v) = p.edit().putBoolean("auto", v).apply()
+    /** Summary of the last "sync all". */
+    var lastResult: String?
+        get() = p.getString("lastAll", null)
+        set(v) = p.edit().putString("lastAll", v).apply()
 }

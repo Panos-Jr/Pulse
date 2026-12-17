@@ -45,17 +45,18 @@ data class SyncUi(val running: Boolean = false, val phase: String = "", val done
 class SyncViewModel(app: Application) : AndroidViewModel(app) {
     val prefs = SyncPrefs(app)
     private val discovery = Discovery(app)
-    val computers = discovery.found
-    val paired = MutableStateFlow(prefs.paired)
-    val last = MutableStateFlow(prefs.lastSync to prefs.lastResult)
+    val found = discovery.found
+    val computers = MutableStateFlow(prefs.computers)
+    val lastAll = MutableStateFlow(prefs.lastResult)
     val auto = MutableStateFlow(prefs.autoSync)
-    val extra = MutableStateFlow(prefs.extra)
-    /** Status line for the Addresses section. */
-    val addrStatus = MutableStateFlow<String?>(null)
+    /** Status line under a computer's addresses (slot id → text). */
+    val addrStatus = MutableStateFlow<Pair<String, String>?>(null)
+
+    private fun reload() { computers.value = prefs.computers; lastAll.value = prefs.lastResult }
 
     val work = WorkManager.getInstance(app).getWorkInfosForUniqueWorkFlow(SyncWorker.UNIQUE).map { list ->
         val w = list.firstOrNull { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
-        if (list.any { it.state.isFinished }) { last.value = prefs.lastSync to prefs.lastResult; paired.value = prefs.paired; extra.value = prefs.extra }
+        if (list.any { it.state.isFinished }) reload()
         if (w == null) SyncUi() else SyncUi(
             true, w.progress.getString(SyncWorker.KEY_PHASE) ?: if (w.state == WorkInfo.State.ENQUEUED) "Waiting for Wi-Fi…" else "Starting…",
             w.progress.getInt(SyncWorker.KEY_DONE, 0), w.progress.getInt(SyncWorker.KEY_TOTAL, 0),
@@ -65,94 +66,93 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     fun startDiscovery() = discovery.start()
     override fun onCleared() { discovery.stop() }
 
-    /** Returns an error message, or null on success (then starts the first sync). */
+    /** Returns an error message, or null on success (then syncs with the new computer). */
     suspend fun pair(host: String, port: Int, code: String): String? = withContext(Dispatchers.IO) {
         try {
             val api = SyncApi(host.trim(), port)
             api.hello()
             val (token, name) = api.pair(code, "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}")
-            prefs.save(host.trim(), port, token, name)
-            paired.value = prefs.paired
-            SyncWorker.enqueue(getApplication())
+            val c = PairedComputer(host.trim(), port, token, name)
+            prefs.add(c); reload()
+            SyncWorker.enqueue(getApplication(), only = c.id)
             null
         } catch (e: SyncError) { e.message } catch (e: Exception) { "Couldn't reach $host:$port. Same Wi-Fi? Is sync turned on in Pulse on the computer?" }
     }
-    fun syncNow() = SyncWorker.enqueue(getApplication())
-    fun unpair() { prefs.forget(); paired.value = null; last.value = 0L to null; extra.value = emptyList() }
+    fun syncAll() = SyncWorker.enqueue(getApplication())
+    fun syncOne(id: String) = SyncWorker.enqueue(getApplication(), only = id)
+    fun unpair(id: String) { prefs.remove(id); reload() }
+    fun makeMain(id: String) { prefs.makeMain(id); reload() }
 
     /** Adds an address (Tailscale IP or name, a new IP…) and checks it right away. No pairing code: the computer must prove itself. */
-    fun addAddress(raw: String): Boolean {
-        val p = prefs.paired ?: return false
-        val e = Endpoint.parse(raw, p.port) ?: return false
-        prefs.addAddress(e); extra.value = prefs.extra
-        addrStatus.value = "Checking ${e.id}…"
+    fun addAddress(id: String, raw: String): Boolean {
+        val c = prefs.computer(id) ?: return false
+        val e = Endpoint.parse(raw, c.port) ?: return false
+        prefs.update(id) { it.addAddress(e) }; reload()
+        addrStatus.value = id to "Checking ${e.id}…"
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { runCatching { SyncApi(e.host, e.port).verify(p.token) }.isSuccess }
-            addrStatus.value = if (ok) "${e.id} works: it's ${p.name}" else "Saved. ${e.id} didn't answer right now; Pulse will try it at each sync"
+            val ok = withContext(Dispatchers.IO) { runCatching { SyncApi(e.host, e.port).verify(c.token) }.isSuccess }
+            addrStatus.value = id to (if (ok) "${e.id} works: it's ${c.name}" else "Saved. ${e.id} didn't answer right now; Pulse will try it at each sync")
         }
         return true
     }
-    fun removeAddress(e: Endpoint) { prefs.removeAddress(e); extra.value = prefs.extra }
+    fun removeAddress(id: String, e: Endpoint) { prefs.update(id) { it.removeAddress(e) }; reload() }
     fun setAuto(v: Boolean) { prefs.autoSync = v; auto.value = v }
 }
 
 @Composable
 fun SyncScreen(padding: PaddingValues, onBack: () -> Unit) {
+    var share by remember { mutableStateOf(false) }
+    if (share) { ShareScreen(padding, onBack = { share = false }); return }
     val vm: SyncViewModel = viewModel()
-    val paired by vm.paired.collectAsStateWithLifecycle()
+    val list by vm.computers.collectAsStateWithLifecycle()
     val ui by vm.work.collectAsStateWithLifecycle()
-    val computers by vm.computers.collectAsStateWithLifecycle()
-    val (lastAt, lastResult) = vm.last.collectAsStateWithLifecycle().value
+    val found by vm.found.collectAsStateWithLifecycle()
+    val lastAll by vm.lastAll.collectAsStateWithLifecycle()
     val auto by vm.auto.collectAsStateWithLifecycle()
+    val addrStatus by vm.addrStatus.collectAsStateWithLifecycle()
     var pairing by remember { mutableStateOf<Computer?>(null) }
     var manual by remember { mutableStateOf(false) }
-    var addingAddress by remember { mutableStateOf(false) }
-    val extra by vm.extra.collectAsStateWithLifecycle()
-    val addrStatus by vm.addrStatus.collectAsStateWithLifecycle()
-    if (addingAddress) AddressDialog(onDismiss = { addingAddress = false }) { raw -> if (vm.addAddress(raw)) { addingAddress = false; true } else false }
-    LaunchedEffect(paired) { if (paired == null) vm.startDiscovery() }
+    var adding by remember { mutableStateOf(false) }
+    var addressFor by remember { mutableStateOf<String?>(null) }
+    var expanded by remember { mutableStateOf<String?>(null) }
+    val showPairing = list.isEmpty() || adding
+    LaunchedEffect(showPairing) { if (showPairing) vm.startDiscovery() }
 
-    pairing?.let { c -> CodeDialog(vm, c, onDismiss = { pairing = null }) }
+    pairing?.let { c -> CodeDialog(vm, c, onDismiss = { pairing = null }, onPaired = { adding = false }) }
     if (manual) ManualDialog(onDismiss = { manual = false }) { host, port -> manual = false; pairing = Computer(host, host, port) }
+    addressFor?.let { id -> AddressDialog(onDismiss = { addressFor = null }) { raw -> if (vm.addAddress(id, raw)) { addressFor = null; true } else false } }
 
     Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).verticalScroll(rememberScrollState()).padding(bottom = padding.calculateBottomPadding() + 24.dp)) {
         Row(Modifier.padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
         }
         Column(Modifier.padding(horizontal = 20.dp)) {
-            Text("Sync with computer", style = MaterialTheme.typography.displaySmall)
+            Text("Sync", style = MaterialTheme.typography.displaySmall)
             Spacer(Modifier.height(6.dp))
-            Text("Songs, lyrics, liked songs and playlists, both ways, over your Wi-Fi. Nothing goes through the internet, and deleting a song never deletes it on the other device.",
+            Text("Songs, lyrics, liked songs and playlists, both ways, with every computer you pair. Nothing goes through the internet, and deleting a song never deletes it anywhere else.",
                 color = TextDim, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(22.dp))
 
-            val p = paired
-            if (p != null) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface1).padding(18.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(44.dp).clip(CircleShape).background(Surface2), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Computer, null, tint = Accent) }
-                        Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name, style = MaterialTheme.typography.titleMedium)
-                            Text(if (lastAt > 0) "Last synced ${DateUtils.getRelativeTimeSpanString(lastAt)}" else "Not synced yet", color = TextDim, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    if (ui.running) {
-                        Spacer(Modifier.height(16.dp))
-                        Text(ui.phase, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                        Spacer(Modifier.height(8.dp))
-                        if (ui.total > 0) LinearProgressIndicator(progress = { ui.done.toFloat() / ui.total }, modifier = Modifier.fillMaxWidth().clip(CircleShape))
-                        else LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
-                    } else lastResult?.let {
-                        Spacer(Modifier.height(12.dp))
-                        Text(it, color = TextDim, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = vm::syncNow, enabled = !ui.running, modifier = Modifier.fillMaxWidth().height(50.dp)) {
-                        Icon(Icons.Rounded.Sync, null); Spacer(Modifier.width(8.dp)); Text(if (ui.running) "Syncing…" else "Sync now")
-                    }
+            if (list.isNotEmpty()) {
+                if (ui.running) {
+                    Text(ui.phase, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    Spacer(Modifier.height(8.dp))
+                    if (ui.total > 0) LinearProgressIndicator(progress = { ui.done.toFloat() / ui.total }, modifier = Modifier.fillMaxWidth().clip(CircleShape))
+                    else LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
+                    Spacer(Modifier.height(12.dp))
+                } else if (list.size > 1) lastAll?.let { Text(it, color = TextDim, style = MaterialTheme.typography.bodyMedium); Spacer(Modifier.height(12.dp)) }
+                Button(onClick = vm::syncAll, enabled = !ui.running, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+                    Icon(Icons.Rounded.Sync, null); Spacer(Modifier.width(8.dp))
+                    Text(if (ui.running) "Syncing…" else if (list.size > 1) "Sync all ${list.size} computers" else "Sync now")
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(16.dp))
+                list.forEachIndexed { i, c ->
+                    ComputerCard(vm, c, main = i == 0, several = list.size > 1, open = expanded == c.id, running = ui.running,
+                        status = addrStatus?.takeIf { it.first == c.id }?.second,
+                        onToggle = { expanded = if (expanded == c.id) null else c.id }, onAddAddress = { addressFor = c.id })
+                    Spacer(Modifier.height(10.dp))
+                }
+                if (!adding) TextButton(onClick = { adding = true }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("Pair another computer") }
                 Row(Modifier.fillMaxWidth().clickable { vm.setAuto(!auto) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Sync automatically", style = MaterialTheme.typography.titleMedium)
@@ -160,40 +160,23 @@ fun SyncScreen(padding: PaddingValues, onBack: () -> Unit) {
                     }
                     Switch(checked = auto, onCheckedChange = vm::setAuto)
                 }
+            }
+
+            if (showPairing) {
                 Spacer(Modifier.height(8.dp))
-                Text("ADDRESSES", style = MaterialTheme.typography.labelMedium, color = TextDim)
-                Spacer(Modifier.height(4.dp))
-                val all = listOf(Endpoint(p.host, p.port)) + extra
-                all.forEachIndexed { i, e ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (e.kind == "tailscale") Icons.Rounded.Public else Icons.Rounded.Wifi, null, tint = if (i == 0) Accent else TextDim)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(e.id, style = MaterialTheme.typography.bodyLarge)
-                            val note = listOfNotNull(if (i == 0) "Last used" else null, e.label.ifBlank { null }).joinToString(" · ")
-                            if (note.isNotEmpty()) Text(note, color = TextDim, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (i > 0) IconButton(onClick = { vm.removeAddress(e) }) { Icon(Icons.Rounded.Close, "Remove ${e.id}", tint = TextDim) }
-                    }
-                }
-                addrStatus?.let { Text(it, color = TextDim, style = MaterialTheme.typography.bodySmall) }
-                TextButton(onClick = { addingAddress = true }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("Add address") }
-                Text("Pulse tries all of these and uses whichever answers. The computer has to prove it's the one you paired with before this phone talks to it, so adding an address needs no new code. With Tailscale on both, sync works away from home.",
-                    color = TextDim, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
-                TextButton(onClick = vm::unpair) { Text("Unpair this computer", color = MaterialTheme.colorScheme.error) }
-            } else {
-                Text("1. On your computer, open Pulse → Settings → Phone sync and click “Pair a phone”.", style = MaterialTheme.typography.bodyMedium)
+                if (adding) Text("PAIR ANOTHER COMPUTER", style = MaterialTheme.typography.labelMedium, color = Accent)
+                Text("1. On the computer, open Pulse → Settings → Phone sync and click “Pair a phone”.", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(6.dp))
                 Text("2. Pick the computer below and type the 6-digit code it shows.", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(18.dp))
                 Text("COMPUTERS ON THIS WI-FI", style = MaterialTheme.typography.labelMedium, color = TextDim)
                 Spacer(Modifier.height(6.dp))
-                if (computers.isEmpty()) Row(Modifier.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                val fresh = found.filter { f -> list.none { it.name == f.name } }
+                if (fresh.isEmpty()) Row(Modifier.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(12.dp))
                     Text("Looking for Pulse on your network…", color = TextDim)
                 }
-                computers.forEach { c ->
+                fresh.forEach { c ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { pairing = c }.padding(vertical = 12.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Computer, null, tint = Accent); Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) { Text(c.name, style = MaterialTheme.typography.titleMedium); Text("${c.host}:${c.port}", color = TextDim, style = MaterialTheme.typography.bodyMedium) }
@@ -201,14 +184,76 @@ fun SyncScreen(padding: PaddingValues, onBack: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                TextButton(onClick = { manual = true }) { Text("Enter the address manually") }
+                Row {
+                    TextButton(onClick = { manual = true }) { Text("Enter the address manually") }
+                    if (adding) TextButton(onClick = { adding = false }) { Text("Cancel") }
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface1).clickable { share = true }.padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.PhoneAndroid, null, tint = Accent); Spacer(Modifier.width(12.dp))
+                    Text("Phone to phone", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Icon(Icons.Rounded.ChevronRight, null, tint = TextDim)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Merge libraries with another phone, or send it a few songs or playlists. Android or iPhone, on the same Wi-Fi, one phone at a time.",
+                    color = TextDim, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
 }
 
 @Composable
-private fun CodeDialog(vm: SyncViewModel, c: Computer, onDismiss: () -> Unit) {
+private fun ComputerCard(
+    vm: SyncViewModel, c: PairedComputer, main: Boolean, several: Boolean, open: Boolean, running: Boolean, status: String?,
+    onToggle: () -> Unit, onAddAddress: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Surface1)) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(Surface2), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Computer, null, tint = Accent) }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(c.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                    if (main && several) { Spacer(Modifier.width(8.dp)); Text("MAIN", color = Accent, style = MaterialTheme.typography.labelSmall) }
+                }
+                Text(if (c.lastSync > 0) "Last synced ${DateUtils.getRelativeTimeSpanString(c.lastSync)}" else "Not synced yet", color = TextDim, style = MaterialTheme.typography.bodyMedium)
+                c.lastResult?.let { Text(it, color = TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 2) }
+            }
+            Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = TextDim)
+        }
+        if (open) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            Text("ADDRESSES", style = MaterialTheme.typography.labelMedium, color = TextDim)
+            c.endpoints.forEachIndexed { i, e ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (e.kind == "tailscale") Icons.Rounded.Public else Icons.Rounded.Wifi, null, tint = if (i == 0) Accent else TextDim)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(e.id, style = MaterialTheme.typography.bodyLarge)
+                        val note = listOfNotNull(if (i == 0) "Last used" else null, e.label.ifBlank { null }).joinToString(" · ")
+                        if (note.isNotEmpty()) Text(note, color = TextDim, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (i > 0) IconButton(onClick = { vm.removeAddress(c.id, e) }) { Icon(Icons.Rounded.Close, "Remove ${e.id}", tint = TextDim) }
+                }
+            }
+            status?.let { Text(it, color = TextDim, style = MaterialTheme.typography.bodySmall) }
+            TextButton(onClick = onAddAddress) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("Add address") }
+            Text("Pulse tries all of these and uses whichever answers. The computer has to prove it's the one you paired with first, so adding an address needs no new code. With Tailscale on both, sync works away from home.",
+                color = TextDim, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(6.dp))
+            Row {
+                if (several) TextButton(onClick = { vm.syncOne(c.id) }, enabled = !running) { Text("Sync just this one") }
+                if (several && !main) TextButton(onClick = { vm.makeMain(c.id) }) { Text("Make main") }
+            }
+            TextButton(onClick = { vm.unpair(c.id) }) { Text("Unpair ${c.name}", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
+@Composable
+private fun CodeDialog(vm: SyncViewModel, c: Computer, onDismiss: () -> Unit, onPaired: () -> Unit = {}) {
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -231,7 +276,7 @@ private fun CodeDialog(vm: SyncViewModel, c: Computer, onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(enabled = code.length == 6 && !busy, onClick = {
                 busy = true
-                scope.launch { val e = vm.pair(c.host, c.port, code); busy = false; if (e == null) onDismiss() else error = e }
+                scope.launch { val e = vm.pair(c.host, c.port, code); busy = false; if (e == null) { onPaired(); onDismiss() } else error = e }
             }) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Pair") }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Cancel") } },

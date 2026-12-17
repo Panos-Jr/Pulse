@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 val Accent = Color(0xFF9D8CFF)
+val Accent2 = Color(0xFF5CDCD1)
 val Bg = Color(0xFF0B0B0F)
 val Surface1 = Color(0xFF15151C)
 val Surface2 = Color(0xFF1E1E27)

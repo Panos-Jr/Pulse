@@ -64,7 +64,9 @@ class FakePhone(dir: File) : SyncLocal {
         songs[t.key] = Song(t, dest)
     }
     override suspend fun applyMeta(merged: List<WireTrack>) { merged.forEach { m -> songs[m.key]?.let { it.wire = it.wire.copy(liked = m.liked, likedAt = m.likedAt, lyricsSynced = m.lyricsSynced, lyricsAt = m.lyricsAt, plays = m.plays) } } }
-    override suspend fun applyPlaylists(merged: List<WirePlaylist>) { lists = merged.toMutableList() }
+    override suspend fun applyPlaylists(merged: List<WirePlaylist>) {   // like the real app: add or update by id
+        merged.forEach { p -> lists.removeAll { it.id == p.id }; lists += p }
+    }
 }
 
 /**

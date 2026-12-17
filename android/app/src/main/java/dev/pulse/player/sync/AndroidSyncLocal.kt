@@ -112,6 +112,16 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
         keyToTrack[t.key] = track; idToKey[id] = t.key
     }
 
+    /** Sync key of a library song (after tracks() ran). */
+    fun keyOf(id: String): String? = idToKey[id]
+
+    override suspend fun attachArt(key: String, art: File) = withContext(Dispatchers.IO) {
+        val t = keyToTrack[key] ?: return@withContext
+        val dest = File(app.importer.artDir, "${t.id}.img").also { art.copyTo(it, overwrite = true) }
+        val updated = t.copy(artworkPath = dest.absolutePath)
+        dao.upsert(updated); keyToTrack[key] = updated
+    }
+
     override suspend fun applyMeta(merged: List<WireTrack>) = withContext(Dispatchers.IO) {
         for (m in merged) {
             val t = keyToTrack[m.key] ?: continue
