@@ -138,6 +138,9 @@ struct RemoteJob: Decodable, Identifiable, Equatable {
     var error: String?
     var saved: Int?
     var createdAt: Int64?
+    /// Which paired computer runs it (filled in by the phone).
+    var computerId: String?
+    var computer: String?
     var isActive: Bool { state == "queued" || state == "running" }
 }
 

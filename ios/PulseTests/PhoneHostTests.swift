@@ -1,0 +1,90 @@
+import XCTest
+@testable import Pulse
+
+/// Phone ↔ phone on the simulator: PhoneHost on one library, the normal SyncEngine on another, over loopback.
+@MainActor
+final class PhoneHostTests: XCTestCase {
+    private func phone(_ name: String, songs: [(String, String, Bool)]) async throws -> Library {
+        let lib = Library(root: FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString)"))
+        for s in songs {
+            let file = "\(s.1) - \(s.0).wav"
+            // a different tone per title, so every song has its own content key
+            try Demo.wav(freq: 180 + Double(s.0.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 600), seconds: 1).write(to: lib.musicDir.appendingPathComponent(file))
+            let added = await Importer(library: lib).add(existing: file)
+            XCTAssertTrue(added)
+            if s.2, let t = lib.tracks.first(where: { $0.title == s.0 }) { lib.toggleLike(t.id) }
+        }
+        return lib
+    }
+
+    private func start(_ host: PhoneHost) async throws -> Int {
+        try host.start(advertise: false)
+        for _ in 0..<50 where host.port == 0 { try await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertGreaterThan(host.port, 0)
+        return host.port
+    }
+
+    func testMergeSessionGivesBothPhonesEverything() async throws {
+        let a = try await phone("a", songs: [("A One", "Ann", true), ("A Two", "Ann", false)])
+        let b = try await phone("b", songs: [("B One", "Bob", true)])
+        a.createPlaylist("Road trip", ids: [a.tracks.first { $0.title == "A One" }!.id])
+        b.createPlaylist("Gym", ids: [b.tracks[0].id])
+        var events: [PhoneHost.Event] = []
+        let host = PhoneHost(local: IOSSyncLocal(library: a), name: "Ann's iPhone", mode: .merge) { events.append($0) }
+        let port = try await start(host)
+        defer { host.stop() }
+
+        let pub = SyncAPI(host: "127.0.0.1", port: port, token: nil)
+        let hello = try await pub.hello()
+        XCTAssertEqual(hello.kind, "phone"); XCTAssertEqual(hello.mode, "merge")
+        do { _ = try await pub.pair(code: host.code == "111111" ? "222222" : "111111", device: "x"); XCTFail("wrong code") }
+        catch let e as SyncError { XCTAssertEqual(e.status, 403) }
+        let (token, name) = try await pub.pair(code: host.code, device: "Bob's Pixel")
+        XCTAssertEqual(name, "Ann's iPhone")
+        do { _ = try await pub.pair(code: host.code, device: "third"); XCTFail("second guest") } catch let e as SyncError { XCTAssertEqual(e.status, 409) }
+
+        let api = SyncAPI(host: "127.0.0.1", port: port, token: token)
+        let r = try await SyncEngine(api: api, local: IOSSyncLocal(library: b)).run()
+        XCTAssertEqual(r.received, 2); XCTAssertEqual(r.sent, 1); XCTAssertEqual(r.failed, 0)
+        await api.done(received: r.received, sent: r.sent)
+
+        XCTAssertEqual(Set(a.tracks.map(\.title)), ["A One", "A Two", "B One"])
+        XCTAssertEqual(Set(b.tracks.map(\.title)), ["A One", "A Two", "B One"])
+        XCTAssertTrue(b.tracks.first { $0.title == "A One" }!.liked, "likes merged")
+        XCTAssertTrue(a.tracks.first { $0.title == "B One" }!.liked)
+        let bOnA = a.tracks.first { $0.title == "B One" }!, bOnB = b.tracks.first { $0.title == "B One" }!
+        XCTAssertEqual(try Data(contentsOf: a.url(of: bOnA)), try Data(contentsOf: b.url(of: bOnB)), "song arrived byte for byte")
+        XCTAssertEqual(Set(a.livePlaylists.map(\.name)), ["Road trip", "Gym"])
+        XCTAssertEqual(Set(b.livePlaylists.map(\.name)), ["Road trip", "Gym"])
+        XCTAssertEqual(events.last, .finished(received: 1, sent: 2))
+        XCTAssertTrue(events.contains(.joined("Bob's Pixel")))
+        do { _ = try await api.manifest(); XCTFail("session over") } catch let e as SyncError { XCTAssertEqual(e.status, 410) }
+    }
+
+    func testSendSessionSharesOnlyTheSelection() async throws {
+        let a = try await phone("a", songs: [("A One", "Ann", true), ("A Two", "Ann", false), ("Private", "Ann", false)])
+        let b = try await phone("b", songs: [("B One", "Bob", false)])
+        let one = a.tracks.first { $0.title == "A One" }!, two = a.tracks.first { $0.title == "A Two" }!
+        let pl = a.createPlaylist("Road trip", ids: [one.id])
+        let local = IOSSyncLocal(library: a)
+        let twoKey = await local.key(of: two)!
+        _ = await local.key(of: one)
+        let host = PhoneHost(local: local, name: "Ann's iPhone", mode: .send, selection: .init(keys: [twoKey], playlistIds: [pl.id]))
+        let port = try await start(host)
+        defer { host.stop() }
+        let pub = SyncAPI(host: "127.0.0.1", port: port, token: nil)
+        let hello = try await pub.hello()
+        XCTAssertEqual(hello.mode, "send")
+        let (token, _) = try await pub.pair(code: host.code, device: "Bob's Pixel")
+        let api = SyncAPI(host: "127.0.0.1", port: port, token: token)
+        let r = try await SyncEngine(api: api, local: IOSSyncLocal(library: b)).run(receiveOnly: true)
+        XCTAssertEqual(r.received, 2); XCTAssertEqual(r.sent, 0)
+        XCTAssertEqual(Set(b.tracks.map(\.title)), ["A One", "A Two", "B One"], "the chosen song and the playlist's song, not Private")
+        XCTAssertFalse(b.tracks.first { $0.title == "A One" }!.liked, "the sender's likes stay theirs")
+        XCTAssertEqual(b.livePlaylists.map(\.name), ["Road trip"])
+        XCTAssertEqual(Set(a.tracks.map(\.title)), ["A One", "A Two", "Private"], "nothing came back")
+        let priv = await local.key(of: a.tracks.first { $0.title == "Private" }!)!
+        do { try await api.download(priv, to: FileManager.default.temporaryDirectory.appendingPathComponent("x.wav")); XCTFail("unshared song served") }
+        catch let e as SyncError { XCTAssertEqual(e.status, 404) }
+    }
+}

@@ -46,8 +46,9 @@ struct SyncAPI: Sendable {
         return try await send(r, as: t)
     }
 
-    struct Hello: Decodable { var app: String; var protocol_: Int?; var name: String; var version: String?; var features: [String]?
-        enum CodingKeys: String, CodingKey { case app, protocol_ = "protocol", name, version, features } }
+    /// `kind` is "phone" for a phone hosting a session, whose `mode` is "merge" or "send".
+    struct Hello: Decodable { var app: String; var protocol_: Int?; var name: String; var version: String?; var features: [String]?; var kind: String?; var mode: String?
+        enum CodingKeys: String, CodingKey { case app, protocol_ = "protocol", name, version, features, kind, mode } }
     func hello() async throws -> Hello {
         let h = try await send(request("hello", timeout: 5), as: Hello.self)
         guard h.app == "pulse" else { throw SyncError(message: "That isn't Pulse", status: 0) }
@@ -102,6 +103,13 @@ struct SyncAPI: Sendable {
     func merge(tracks: [WireMeta], playlists: [WirePlaylist]) async throws -> MergeResult {
         struct Body: Encodable { let tracks: [WireMeta]; let playlists: [WirePlaylist] }
         return try await post("merge", Body(tracks: tracks, playlists: playlists), timeout: 120, as: MergeResult.self)
+    }
+
+    /// Tells a hosting phone the session is over (it shows the result and closes).
+    func done(received: Int, sent: Int) async {
+        struct Body: Encodable { let received: Int; let sent: Int }
+        struct Ok: Decodable { var ok: Bool? }
+        _ = try? await post("done", Body(received: received, sent: sent), timeout: 5, as: Ok.self)
     }
 
     // Remote downloads & search: run by the computer's downloader.

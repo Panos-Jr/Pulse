@@ -82,4 +82,20 @@ final class PulseUITests: XCTestCase {
         XCTAssertTrue(app.textFields["pair.address"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["pair.submit"].isEnabled, "can't pair without a code")
     }
+
+    func testPhoneToPhoneHostShowsACode() {
+        app.tabBars.buttons["Computer"].tap()
+        let open = app.buttons["share.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        XCTAssertTrue(app.buttons["share.merge"].waitForExistence(timeout: 5))
+        shot("ios-share")
+        app.buttons["share.merge"].tap()
+        let code = app.staticTexts["share.code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 10), "hosting shows a pairing code")
+        XCTAssertEqual(code.label.filter(\.isNumber).count, 6)
+        shot("ios-share-hosting")
+        app.buttons["share.close"].tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+    }
 }

@@ -18,14 +18,16 @@ if (!src) {
   fs.writeFileSync(path.join(src, 'a.m4a'), require('node:crypto').randomBytes(600 * 1024));
   fs.writeFileSync(path.join(src, 'b.m4a'), require('node:crypto').randomBytes(90 * 1024));
 }
+// TAG gives a second hub its own songs and name (multi-computer tests run two at once)
+const TAG = process.env.TAG || 'desk'; const Tag = TAG[0].toUpperCase() + TAG.slice(1);
 const files = fs.readdirSync(src).filter((f) => /\.(mp3|m4a)$/.test(f)).sort().slice(0, 2);
 files.forEach((f, i) => {
   const dest = path.join(music, f); fs.copyFileSync(path.join(src, f), dest);
-  if (i === 0) store.upsert({ id: 'Youtube_desk1', origin: 'download', path: dest, title: 'Desk Song', artist: 'Desk Artist', durationMs: 40000,
+  if (i === 0) store.upsert({ id: `Youtube_${TAG}1`, origin: 'download', path: dest, title: `${Tag} Song`, artist: `${Tag} Artist`, durationMs: 40000,
     liked: true, likedAt: 1000, lyricsSynced: '[00:01.00]from the desktop', lyricsAt: 1000, lyricsState: 1 });
-  else store.upsert({ id: 'Local_desk2', origin: 'import', path: dest, title: 'Imported On Desktop', artist: 'Someone', durationMs: 30000 });
+  else store.upsert({ id: `Local_${TAG}2`, origin: 'import', path: dest, title: TAG === 'desk' ? 'Imported On Desktop' : `Imported On ${Tag}`, artist: 'Someone', durationMs: 30000 });
 });
-store.createPlaylist('Desk Mix', ['Youtube_desk1', 'Local_desk2']);
+store.createPlaylist(`${Tag} Mix`, [`Youtube_${TAG}1`, `Local_${TAG}2`]);
 store.flush();
 // Stand-in downloader so phone apps can test remote download / search against this hub
 const remote = {
@@ -33,7 +35,7 @@ const remote = {
   jobs: () => [{ id: 'dl_test', url: 'https://example.com/song', label: 'Test Song', state: 'done', status: '1 saved', progress: 100, error: null, saved: 1, createdAt: Date.now() }],
   search: async (q, source) => [{ id: 'x1', key: 'Youtube_x1', title: `${q} (result)`, artist: 'Someone', durationSec: 200, url: 'https://www.youtube.com/watch?v=x1', thumbnail: null, source }],
 };
-const sync = new SyncServer({ store, artDir: art, tmpDir: path.join(dir, 'tmp'), remote });
+const sync = new SyncServer({ store, artDir: art, tmpDir: path.join(dir, 'tmp'), remote, name: process.env.TAG ? `Pulse on ${Tag}` : undefined });
 sync.start(+process.env.PORT || 47850).then((s) => {
   const p = sync.startPairing();
   p.expires = Number.MAX_SAFE_INTEGER;   // CI starts the hub before a long build; keep the code valid until used

@@ -8,6 +8,7 @@ final class AppModel {
     let lyrics: LyricsService
     let importer: Importer
     let sync: SyncManager
+    let share: ShareManager
     var toast: String?
     var showNowPlaying = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -18,6 +19,7 @@ final class AppModel {
         lyrics = LyricsService(library: library)
         importer = Importer(library: library)
         sync = SyncManager(library: library, defaults: defaults)
+        share = ShareManager(library: library)
     }
 
     func say(_ text: String) {

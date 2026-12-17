@@ -21,7 +21,7 @@ struct SearchView: View {
                     notPaired.listRowBackground(Color.clear).listRowSeparator(.hidden)
                 } else if !model.sync.canDownload && model.sync.online {
                     EmptyState(icon: "arrow.up.circle", title: "Update Pulse on your computer",
-                               message: "Downloading from your iPhone needs Pulse 1.1 or later on \(model.sync.pairing?.computer ?? "your computer").")
+                               message: "Downloading from your iPhone needs Pulse 1.1 or later on \(model.sync.main?.name ?? "your computer").")
                         .listRowBackground(Color.clear)
                 } else {
                     linkBox.listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -29,7 +29,7 @@ struct SearchView: View {
                         Text("YouTube").tag("youtube"); Text("SoundCloud").tag("soundcloud")
                     }.pickerStyle(.segmented).listRowBackground(Color.clear).listRowSeparator(.hidden)
                         .onChange(of: source) { _, _ in if !query.isEmpty && !looksLikeLink { runSearch() } }
-                    if searching { HStack { Spacer(); ProgressView("Searching on \(model.sync.pairing?.computer ?? "your computer")…"); Spacer() }.listRowBackground(Color.clear) }
+                    if searching { HStack { Spacer(); ProgressView("Searching on \(model.sync.main?.name ?? "your computer")…"); Spacer() }.listRowBackground(Color.clear) }
                     if let error { Text(error).font(.footnote).foregroundStyle(.orange).listRowBackground(Color.clear) }
                     ForEach(results) { r in resultRow(r) }
                     if !results.isEmpty {

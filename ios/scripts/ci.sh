@@ -40,6 +40,15 @@ for _ in $(seq 1 50); do [ -s build/hub.json ] && break; sleep 0.2; done
 cat build/hub.json build/hub.err
 PORT=$(python3 -c 'import json;print(json.load(open("build/hub.json"))["port"])')
 CODE=$(python3 -c 'import json;print(json.load(open("build/hub.json"))["code"])')
+# two more "computers" with their own songs, for the several-computers test
+TAG=laptop PORT=47851 node ../desktop/scripts/sync-test-server.js > build/hub2.json 2>> build/hub.err &
+HUB2=$!
+TAG=studio PORT=47852 node ../desktop/scripts/sync-test-server.js > build/hub3.json 2>> build/hub.err &
+HUB3=$!
+trap 'kill $HUB $HUB2 $HUB3 2>/dev/null || true' EXIT
+for _ in $(seq 1 50); do [ -s build/hub2.json ] && [ -s build/hub3.json ] && break; sleep 0.2; done
+MULTI=$(python3 -c 'import json;print(",".join("%s:%s" % (h["port"], h["code"]) for h in [json.load(open("build/hub%d.json" % i)) for i in (2, 3)]))')
+echo "multi-computer hubs: $MULTI"
 
 UDID=$(xcrun simctl list devices available -j | python3 -c '
 import json,sys,re
@@ -55,7 +64,7 @@ print(best[1]); print("simulator:",best[2],best[0],file=sys.stderr)')
 
 curl -sS -m 5 "http://127.0.0.1:$PORT/api/hello" && echo " ← hub answers before tests"
 set +e
-TEST_RUNNER_PULSE_SYNC="$PORT:$CODE" TEST_RUNNER_SCREENSHOT_DIR="$PWD/build/screenshots" \
+TEST_RUNNER_PULSE_SYNC="$PORT:$CODE" TEST_RUNNER_PULSE_SYNC_MULTI="$MULTI" TEST_RUNNER_SCREENSHOT_DIR="$PWD/build/screenshots" \
 xcodebuild -project Pulse.xcodeproj -scheme Pulse -destination "id=$UDID" -derivedDataPath build/dd \
   -resultBundlePath build/Tests.xcresult CODE_SIGNING_ALLOWED=NO test > build/test.log 2>&1
 rc=$?; set -e

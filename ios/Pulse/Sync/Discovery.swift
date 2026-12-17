@@ -1,9 +1,15 @@
 import Foundation
 import Network
 
-/// Finds Pulse on your computer with Bonjour (_pulse._tcp, published by the desktop hub).
+/// Finds Pulse with Bonjour: computers (_pulse._tcp, published by the desktop hub) by default,
+/// or phones hosting a phone-to-phone session (`Discovery.shareType`).
 @Observable @MainActor
 final class Discovery {
+    static let computerType = "_pulse._tcp"
+    static let shareType = "_pulse-share._tcp"
+    let type: String
+    init(type: String = Discovery.computerType) { self.type = type }
+
     struct Found: Identifiable, Hashable { var id: String { name }; let name: String; let host: String; let port: Int }
     private(set) var found: [Found] = []
     private(set) var searching = false
@@ -12,7 +18,7 @@ final class Discovery {
 
     func start() {
         guard browser == nil else { return }
-        let b = NWBrowser(for: .bonjour(type: "_pulse._tcp", domain: nil), using: .tcp)
+        let b = NWBrowser(for: .bonjour(type: type, domain: nil), using: .tcp)
         b.browseResultsChangedHandler = { [weak self] results, _ in
             Task { @MainActor in self?.update(results) }
         }

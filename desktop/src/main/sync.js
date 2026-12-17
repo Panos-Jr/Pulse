@@ -27,14 +27,14 @@ const PROTOCOL = 1;
 
 class SyncServer extends EventEmitter {
   /** remote (optional): {add(text, opts), jobs(), search(q, source)} — lets a phone use this computer's downloader. */
-  constructor({ store, artDir, tmpDir, version = '1.0.0', remote = null }) {
+  constructor({ store, artDir, tmpDir, version = '1.0.0', remote = null, name = null }) {
     super();
-    Object.assign(this, { store, artDir, tmpDir, version, remote });
+    Object.assign(this, { store, artDir, tmpDir, version, remote, fixedName: name });
     this.server = null; this.port = null; this.pairing = null; this.bonjour = null; this.active = new Map();
     fs.mkdirSync(tmpDir, { recursive: true });
   }
 
-  get name() { return `Pulse on ${os.hostname().replace(/\.local$/, '')}`; }
+  get name() { return this.fixedName || `Pulse on ${os.hostname().replace(/\.local$/, '')}`; }
   addresses() {
     return Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
   }

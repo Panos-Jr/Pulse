@@ -11,6 +11,8 @@ protocol SyncLocal: AnyObject {
     func saveIncoming(_ t: WireTrack, audio: URL, art: URL?) throws
     func applyMeta(_ merged: [WireMeta])
     func applyPlaylists(_ merged: [WirePlaylist])
+    /// Attaches cover art to a song that's already here (art uploaded by another phone).
+    func attachArt(_ key: String, art: URL)
 }
 
 struct SyncProgress: Equatable { var phase: String; var done = 0; var total = 0 }
@@ -34,13 +36,15 @@ struct SyncEngine {
     let api: SyncAPI
     let local: SyncLocal
 
-    func run(progress: (SyncProgress) -> Void = { _ in }) async throws -> SyncResult {
+    /// receiveOnly: a phone sharing a selection ("send" session): take its songs and playlists, send nothing back,
+    /// and keep this phone's own likes and play counts.
+    func run(receiveOnly: Bool = false, progress: (SyncProgress) -> Void = { _ in }) async throws -> SyncResult {
         progress(SyncProgress(phase: "Comparing libraries"))
         let remote = try await api.manifest()
         let mine = await local.tracks()
         let myKeys = Set(mine.map(\.key)), theirKeys = Set(remote.tracks.map(\.key))
         let toGet = remote.tracks.filter { !myKeys.contains($0.key) }
-        let toSend = mine.filter { !theirKeys.contains($0.key) }
+        let toSend = receiveOnly ? [] : mine.filter { !theirKeys.contains($0.key) }
         let total = toGet.count + toSend.count
         var done = 0, got = 0, sent = 0, failed = 0
 
@@ -72,6 +76,11 @@ struct SyncEngine {
             done += 1
         }
 
+        if receiveOnly {
+            local.applyPlaylists(remote.playlists)
+            return SyncResult(received: got, sent: 0, playlists: remote.playlists.filter { $0.deletedAt == nil }.count,
+                              failed: failed, computer: remote.name ?? "the other phone")
+        }
         progress(SyncProgress(phase: "Merging likes, lyrics & playlists", done: done, total: total))
         let merged = try await api.merge(tracks: await local.tracks().map(\.meta), playlists: local.playlists())
         local.applyMeta(merged.tracks)
@@ -143,6 +152,12 @@ final class IOSSyncLocal: SyncLocal {
                              lyricsState: (t.lyricsSynced ?? t.lyricsPlain) != nil ? .found : .notFetched,
                              lyricsAt: t.lyricsAt, lyricsOffsetMs: t.lyricsOffsetMs, liked: t.liked, likedAt: t.likedAt,
                              plays: t.plays, syncKey: t.key))
+    }
+    func attachArt(_ key: String, art: URL) {
+        guard let t = track(forKey: key) else { return }
+        let a = "\(t.id).jpg", dest = library.artDir.appendingPathComponent(a)
+        try? FileManager.default.removeItem(at: dest)
+        if (try? FileManager.default.copyItem(at: art, to: dest)) != nil { library.update(t.id) { $0.art = a } }
     }
     func applyMeta(_ merged: [WireMeta]) {
         for m in merged {

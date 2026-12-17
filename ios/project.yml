@@ -33,7 +33,7 @@ targets:
         UIUserInterfaceStyle: Dark
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: Pulse finds Pulse on your computer over your Wi-Fi to sync your music.
-        NSBonjourServices: [_pulse._tcp]
+        NSBonjourServices: [_pulse._tcp, _pulse-share._tcp]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
