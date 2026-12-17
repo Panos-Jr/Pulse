@@ -11,8 +11,8 @@ protocol SyncLocal: AnyObject {
     func saveIncoming(_ t: WireTrack, audio: URL, art: URL?) throws
     func applyMeta(_ merged: [WireMeta])
     func applyPlaylists(_ merged: [WirePlaylist])
-    /// Attaches cover art to a song that's already here (art uploaded by another phone).
-    func attachArt(_ key: String, art: URL)
+    /// Sets the cover of a song that's already here (a newer cover from the other side); artAt is when it was chosen.
+    func attachArt(_ key: String, art: URL, artAt: Int64)
 }
 
 struct SyncProgress: Equatable { var phase: String; var done = 0; var total = 0 }
@@ -70,10 +70,26 @@ struct SyncEngine {
             do {
                 guard let file = local.audioFile(t.key) else { throw SyncError(message: "missing file", status: 0) }
                 try await api.upload(t, file: file)
-                if t.hasArt, let (data, mime) = local.art(t.key) { try? await api.uploadArt(t.key, data: data, mime: mime) }
+                if t.hasArt, let (data, mime) = local.art(t.key) { try? await api.uploadArt(t.key, data: data, mime: mime, artAt: t.artAt ?? 0) }
                 sent += 1
             } catch is CancellationError { throw CancellationError() } catch { failed += 1 }
             done += 1
+        }
+
+        // Covers changed since the last sync (found online or picked by hand): the newest one wins
+        let theirs = Dictionary(remote.tracks.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        for m in mine {
+            guard let r = theirs[m.key] else { continue }
+            let rAt = r.artAt ?? 0, mAt = m.artAt ?? 0
+            if r.hasArt && rAt > mAt {
+                progress(SyncProgress(phase: "Updating cover art", done: done, total: total))
+                let f = local.tempFile("img")
+                if await api.downloadArt(m.key, to: f) { local.attachArt(m.key, art: f, artAt: rAt) }
+                try? FileManager.default.removeItem(at: f)
+            } else if !receiveOnly && m.hasArt && mAt > rAt, let (data, mime) = local.art(m.key) {
+                progress(SyncProgress(phase: "Updating cover art", done: done, total: total))
+                try? await api.uploadArt(m.key, data: data, mime: mime, artAt: mAt)   // a cover is never worth failing the sync over
+            }
         }
 
         if receiveOnly {
@@ -119,7 +135,7 @@ final class IOSSyncLocal: SyncLocal {
             return WireTrack(key: k, title: t.title, artist: t.artist, album: t.album, durationMs: t.durationMs,
                              ext: (t.file as NSString).pathExtension.lowercased(), size: size, hasArt: t.art != nil,
                              liked: t.liked, likedAt: t.likedAt, plays: t.plays, lyricsSynced: t.lyricsSynced, lyricsPlain: t.lyricsPlain,
-                             lyricsOffsetMs: t.lyricsOffsetMs, lyricsAt: t.lyricsAt)
+                             lyricsOffsetMs: t.lyricsOffsetMs, lyricsAt: t.lyricsAt, artAt: t.artAt ?? 0)
         }
     }
     func playlists() -> [WirePlaylist] {
@@ -151,13 +167,13 @@ final class IOSSyncLocal: SyncLocal {
                              origin: .synced, lyricsSynced: t.lyricsSynced, lyricsPlain: t.lyricsPlain,
                              lyricsState: (t.lyricsSynced ?? t.lyricsPlain) != nil ? .found : .notFetched,
                              lyricsAt: t.lyricsAt, lyricsOffsetMs: t.lyricsOffsetMs, liked: t.liked, likedAt: t.likedAt,
-                             plays: t.plays, syncKey: t.key))
+                             plays: t.plays, syncKey: t.key, artAt: t.artAt))
+        library.writeLrc(id)
     }
-    func attachArt(_ key: String, art: URL) {
-        guard let t = track(forKey: key) else { return }
-        let a = "\(t.id).jpg", dest = library.artDir.appendingPathComponent(a)
-        try? FileManager.default.removeItem(at: dest)
-        if (try? FileManager.default.copyItem(at: art, to: dest)) != nil { library.update(t.id) { $0.art = a } }
+    func attachArt(_ key: String, art: URL, artAt: Int64) {
+        guard let t = track(forKey: key), let data = try? Data(contentsOf: art) else { return }
+        if t.art != nil, artAt > 0, artAt <= (t.artAt ?? 0) { return }   // ours is as new or newer
+        library.setArt(t.id, data: data, at: artAt)
     }
     func applyMeta(_ merged: [WireMeta]) {
         for m in merged {
@@ -167,6 +183,7 @@ final class IOSSyncLocal: SyncLocal {
                 $0.lyricsSynced = m.lyricsSynced; $0.lyricsPlain = m.lyricsPlain; $0.lyricsOffsetMs = m.lyricsOffsetMs; $0.lyricsAt = m.lyricsAt
                 if m.hasLyrics { $0.lyricsState = .found }
             }
+            if m.hasLyrics { library.writeLrc(t.id) }
         }
     }
     func applyPlaylists(_ merged: [WirePlaylist]) {

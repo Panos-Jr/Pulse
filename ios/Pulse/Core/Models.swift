@@ -34,6 +34,8 @@ struct Track: Codable, Identifiable, Hashable {
     var plays: Int = 0
     /// Identity shared with the other Pulse apps (see SyncRules).
     var syncKey: String? = nil
+    /// When the cover was last found online or picked (ms; nil = never). Optional so libraries saved by 1.2 still load.
+    var artAt: Int64? = nil
 
     var hasLyrics: Bool { lyricsSynced != nil || lyricsPlain != nil }
 }

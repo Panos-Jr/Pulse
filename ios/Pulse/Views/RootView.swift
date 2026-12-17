@@ -17,6 +17,7 @@ struct RootView: View {
         }
         .animation(.spring(duration: 0.3), value: model.toast)
         .fullScreenCover(isPresented: $model.showNowPlaying) { NowPlayingView() }
+        .sheet(item: Binding(get: { model.coverFor.map(IdBox.init) }, set: { model.coverFor = $0?.id })) { CoverSheet(id: $0.id) }
         .background(Theme.bg)
     }
 }
@@ -71,3 +72,6 @@ private struct MiniProgress: View {
         }.frame(height: 2).padding(.bottom, 6)
     }
 }
+
+/// Lets a plain id drive `.sheet(item:)`.
+struct IdBox: Identifiable { let id: String }

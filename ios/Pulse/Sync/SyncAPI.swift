@@ -94,9 +94,11 @@ struct SyncAPI: Sendable {
         let (d, res) = try await Self.session.upload(for: r, fromFile: file)
         _ = try check(d, res)
     }
-    func uploadArt(_ key: String, data: Data, mime: String) async throws {
+    /// artAt: when this cover was chosen (the other side keeps whichever is newest).
+    func uploadArt(_ key: String, data: Data, mime: String, artAt: Int64 = 0) async throws {
         var r = request("art/\(key)", "PUT")
         r.setValue(mime, forHTTPHeaderField: "Content-Type")
+        if artAt > 0 { r.setValue(String(artAt), forHTTPHeaderField: "X-Pulse-Art-At") }
         let (d, res) = try await Self.session.upload(for: r, from: data)
         _ = try check(d, res)
     }

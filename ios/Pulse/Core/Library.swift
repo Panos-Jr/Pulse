@@ -128,6 +128,34 @@ final class Library {
         return name
     }
 
+    // MARK: lyrics files
+    /// Keeps a .lrc next to the song in the Pulse folder (visible in the Files app; read back if the library is ever rebuilt).
+    func writeLrc(_ id: String) {
+        guard let t = track(id), let text = t.lyricsSynced ?? t.lyricsPlain else { return }
+        let lrc = url(of: t).deletingPathExtension().appendingPathExtension("lrc")
+        try? Data(text.utf8).write(to: lrc, options: .atomic)
+    }
+
+    // MARK: cover art
+    static func imageExt(_ d: Data) -> String? {
+        let b = [UInt8](d.prefix(12))
+        if b.count > 3, b[0] == 0xFF, b[1] == 0xD8 { return "jpg" }
+        if b.count > 3, b[0] == 0x89, b[1] == 0x50 { return "png" }
+        if b.count >= 12, String(bytes: b[8..<12], encoding: .ascii) == "WEBP" { return "webp" }
+        return nil
+    }
+    /// Saves image data as a song's cover (new file each time, so nothing shows a stale image) and stamps artAt.
+    @discardableResult func setArt(_ id: String, data: Data, at: Int64 = nowMs()) -> Bool {
+        guard let t = track(id), let ext = Self.imageExt(data) else { return false }
+        let safe = String(id.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" ? $0 : "_" }.prefix(80))
+        let name = "\(safe)-\(at).\(ext)"
+        guard (try? data.write(to: artDir.appendingPathComponent(name), options: .atomic)) != nil else { return false }
+        let old = t.art
+        update(id) { $0.art = name; $0.artAt = at }
+        if let old, old != name { try? FileManager.default.removeItem(at: artDir.appendingPathComponent(old)) }
+        return true
+    }
+
     // MARK: art cache
     @ObservationIgnored private let artCache = NSCache<NSString, UIImage>()
     func artImage(_ t: Track) -> UIImage? {

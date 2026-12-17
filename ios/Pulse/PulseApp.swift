@@ -11,6 +11,9 @@ final class AppModel {
     let share: ShareManager
     var toast: String?
     var showNowPlaying = false
+    /// Song whose cover picker is open.
+    var coverFor: String?
+    let updates = UpdateChecker()
     @ObservationIgnored private var toastTask: Task<Void, Never>?
 
     init(root: URL? = nil, defaults: UserDefaults = .standard) {
@@ -37,6 +40,7 @@ final class AppModel {
     func foreground() async {
         let n = await importer.scanFolder()
         if n > 0 { say("Added \(n) song\(n == 1 ? "" : "s") from the Pulse folder") }
+        if !Demo.enabled { await updates.check() }   // UI tests stay offline
         if sync.isPaired {
             await sync.refresh()
             if sync.online { sync.syncIfStale(); sync.startPolling() }

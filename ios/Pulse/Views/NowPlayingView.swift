@@ -7,6 +7,7 @@ struct NowPlayingView: View {
     @State private var showLyrics = false
     @State private var showQueue = false
     @State private var dragY: CGFloat = 0
+    @State private var coverOpen = false
 
     var body: some View {
         let p = model.player
@@ -25,6 +26,7 @@ struct NowPlayingView: View {
                             .scaleEffect(p.isPlaying ? 1 : 0.9).animation(.spring(duration: 0.45), value: p.isPlaying)
                             .accessibilityIdentifier("np.art")
                             .gesture(dismissDrag)
+                            .contextMenu { Button { coverOpen = true } label: { Label("Change cover art", systemImage: "photo") } }
                         Spacer(minLength: 12)
                     }
                     titleRow(t)
@@ -41,6 +43,7 @@ struct NowPlayingView: View {
         .background(background(p.current))
         .offset(y: dragY)
         .sheet(isPresented: $showQueue) { QueueSheet() }
+        .sheet(isPresented: $coverOpen) { if let id = model.player.currentId { CoverSheet(id: id) } }
         .foregroundStyle(.white)
     }
 

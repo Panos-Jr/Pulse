@@ -36,6 +36,7 @@ struct LibraryView: View {
                 Picker("Section", selection: $section) { ForEach(Section.allCases, id: \.self) { Text($0.rawValue) } }
                     .pickerStyle(.segmented).listRowBackground(Color.clear).listRowSeparator(.hidden)
                     .accessibilityIdentifier("library.section")
+                if let u = model.updates.available { UpdateBanner(release: u).listRowBackground(Color.clear).listRowSeparator(.hidden) }
                 if let lyricsBusy {
                     HStack(spacing: 10) { ProgressView(); Text(lyricsBusy).font(.footnote).foregroundStyle(Theme.text2) }
                         .listRowBackground(Color.clear)
@@ -172,6 +173,7 @@ struct SongMenu: View {
             Button { let p = model.library.createPlaylist("New playlist", ids: [track.id]); model.say("Added to \(p.name)") } label: { Label("New playlist", systemImage: "plus") }
         } label: { Label("Add to playlist", systemImage: "music.note.list") }
         Button { model.library.toggleLike(track.id) } label: { Label(track.liked ? "Unlike" : "Like", systemImage: track.liked ? "heart.slash" : "heart") }
+        Button { model.coverFor = track.id } label: { Label(track.art == nil ? "Find cover art" : "Change cover art", systemImage: "photo") }
         Button {
             Task {
                 switch await model.lyrics.fetch(track.id) {
@@ -183,5 +185,37 @@ struct SongMenu: View {
         } label: { Label(track.hasLyrics ? "Refresh lyrics" : "Get lyrics", systemImage: "text.quote") }
         Divider()
         Button(role: .destructive) { confirmDelete = true } label: { Label("Delete from iPhone", systemImage: "trash") }
+    }
+}
+
+/// A new Pulse is out. Sideloaded apps can't update themselves, so: download the .ipa and install it with Sideloadly
+/// (it keeps your library when the bundle id stays the same).
+struct UpdateBanner: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    let release: UpdateChecker.Release
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: "sparkles").foregroundStyle(Theme.accent)
+                Text("Pulse \(release.version) is here").font(.headline)
+                Spacer()
+                Button { model.updates.later() } label: { Image(systemName: "xmark").foregroundStyle(Theme.text3) }.buttonStyle(.plain).accessibilityLabel("Later")
+            }
+            ForEach(release.notes.split(separator: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "-*• ")) }.filter { !$0.isEmpty }.prefix(3), id: \.self) {
+                Text("• \($0)").font(.footnote).foregroundStyle(Theme.text2)
+            }
+            Text("Install it from your computer with Sideloadly, like the first time. Your songs and lyrics stay.").font(.caption).foregroundStyle(Theme.text3)
+            HStack {
+                Button("What's new") { openURL(release.page) }.buttonStyle(.bordered)
+                Spacer()
+                Button { openURL(release.ipa ?? release.page) } label: { Label("Get the .ipa", systemImage: "arrow.down.circle").foregroundStyle(Theme.onAccent) }
+                    .buttonStyle(.borderedProminent)
+            }
+            .controlSize(.small)
+        }
+        .padding(14)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityIdentifier("update.banner")
     }
 }

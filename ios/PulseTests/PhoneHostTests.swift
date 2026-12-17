@@ -87,4 +87,26 @@ final class PhoneHostTests: XCTestCase {
         do { try await api.download(priv, to: FileManager.default.temporaryDirectory.appendingPathComponent("x.wav")); XCTFail("unshared song served") }
         catch let e as SyncError { XCTAssertEqual(e.status, 404) }
     }
+
+    /// Both phones have the same two songs with different covers: each newer cover crosses over.
+    func testTheNewestCoverWinsBothWays() async throws {
+        let a = try await phone("a", songs: [("Shared One", "Ann", false), ("Shared Two", "Ann", false)])
+        let b = Library(root: FileManager.default.temporaryDirectory.appendingPathComponent("b-\(UUID().uuidString)"))
+        for t in a.tracks {   // same files on B
+            try FileManager.default.copyItem(at: a.url(of: t), to: b.musicDir.appendingPathComponent(t.file))
+            let added = await Importer(library: b).add(existing: t.file); XCTAssertTrue(added)
+        }
+        let one = { (l: Library) in l.tracks.first { $0.title == "Shared One" }!.id }, two = { (l: Library) in l.tracks.first { $0.title == "Shared Two" }!.id }
+        let img = { (n: UInt8) in Data([0x89, 0x50, 0x4E, 0x47] + [UInt8](repeating: n, count: 30)) }
+        a.setArt(one(a), data: img(1), at: 2000); b.setArt(one(b), data: img(2), at: 1000)   // A changed song one later
+        a.setArt(two(a), data: img(3), at: 500); b.setArt(two(b), data: img(4), at: 900)     // B changed song two later
+        let host = PhoneHost(local: IOSSyncLocal(library: a), name: "A", mode: .merge)
+        let port = try await start(host)
+        defer { host.stop() }
+        let (token, _) = try await SyncAPI(host: "127.0.0.1", port: port, token: nil).pair(code: host.code, device: "B")
+        _ = try await SyncEngine(api: SyncAPI(host: "127.0.0.1", port: port, token: token), local: IOSSyncLocal(library: b)).run()
+        let art = { (l: Library, id: String) in try Data(contentsOf: l.artURL(of: l.track(id)!)!) }
+        XCTAssertEqual(try art(b, one(b)), img(1), "B took A's newer cover"); XCTAssertEqual(b.track(one(b))?.artAt, 2000)
+        XCTAssertEqual(try art(a, two(a)), img(4), "A took B's newer cover"); XCTAssertEqual(a.track(two(a))?.artAt, 900)
+    }
 }

@@ -79,6 +79,8 @@ struct WireTrack: Codable, Equatable {
     var lyricsPlain: String?
     var lyricsOffsetMs: Int64 = 0
     var lyricsAt: Int64 = 0
+    /// When the cover was last changed (nil from hubs older than 1.3); the newest cover wins.
+    var artAt: Int64? = nil
 
     var meta: WireMeta { WireMeta(key: key, liked: liked, likedAt: likedAt, lyricsSynced: lyricsSynced, lyricsPlain: lyricsPlain, lyricsOffsetMs: lyricsOffsetMs, lyricsAt: lyricsAt, plays: plays) }
 }

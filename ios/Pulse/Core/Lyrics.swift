@@ -40,43 +40,12 @@ enum Lrc {
 }
 
 /// LRCLIB client (free, open lyrics database). Network failures throw, so a song is never marked "no lyrics" by mistake.
+/// Lyrics from LRCLIB (free, open, synced). The search itself is in `Lookup`.
 enum LrcLib {
     struct Result { let synced: String?; let plain: String? }
-    private struct Rec: Decodable { let syncedLyrics: String?; let plainLyrics: String?; let instrumental: Bool?; let duration: Double? }
-
-    private static func get(_ url: URL) async throws -> Data? {
-        var last: Error = URLError(.unknown)
-        for attempt in 0..<3 {
-            if attempt > 0 { try await Task.sleep(nanoseconds: UInt64(1_000_000_000 * (1 << (attempt - 1)))) }
-            var req = URLRequest(url: url, timeoutInterval: 20)
-            req.setValue("Pulse iOS 1.0 (https://github.com/Panos-Jr/Pulse)", forHTTPHeaderField: "User-Agent")
-            do {
-                let (data, res) = try await URLSession.shared.data(for: req)
-                let code = (res as? HTTPURLResponse)?.statusCode ?? 0
-                if code == 404 { return nil }
-                if (200..<300).contains(code) { return data }
-                last = URLError(.badServerResponse)
-                if code != 429 && code < 500 { throw last }
-            } catch let e as URLError where e.code != .badServerResponse { last = e }
-        }
-        throw last
-    }
-
+    /// Exact match, then "Artist - Title" from the title, then title only with a matching length.
     static func find(title: String, artist: String, durationSec: Int) async throws -> Result? {
-        func pick(_ r: Rec) -> Result? {
-            let plain = r.plainLyrics ?? (r.instrumental == true ? "♪ Instrumental ♪" : nil)
-            return (r.syncedLyrics ?? plain) == nil ? nil : Result(synced: r.syncedLyrics, plain: plain)
-        }
-        if !artist.isEmpty, artist != "Unknown artist" {
-            var c = URLComponents(string: "https://lrclib.net/api/get")!
-            c.queryItems = [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist)] + (durationSec > 0 ? [.init(name: "duration", value: String(durationSec))] : [])
-            if let d = try await get(c.url!), let r = try? JSONDecoder().decode(Rec.self, from: d), let p = pick(r) { return p }
-        }
-        var c = URLComponents(string: "https://lrclib.net/api/search")!
-        c.queryItems = artist.isEmpty ? [.init(name: "q", value: title)] : [.init(name: "track_name", value: title), .init(name: "artist_name", value: artist)]
-        guard let d = try await get(c.url!), let list = try? JSONDecoder().decode([Rec].self, from: d) else { return nil }
-        let close = list.filter { durationSec <= 0 || abs(($0.duration ?? 0) - Double(durationSec)) < 8 }
-        return (close.first { $0.syncedLyrics != nil } ?? close.first).flatMap(pick)
+        try await Lookup.findLyrics(title: title, artist: artist, durationSec: durationSec, get: Lookup.web)
     }
 }
 
@@ -95,6 +64,7 @@ final class LyricsService {
                 return .notFound
             }
             library.update(id) { $0.lyricsSynced = r.synced; $0.lyricsPlain = r.plain; $0.lyricsState = .found; $0.lyricsAt = nowMs() }
+            library.writeLrc(id)
             return .found
         } catch { return .failed }
     }

@@ -165,7 +165,7 @@ final class PhoneHost {
         case ("PUT", "file"): return try receiveFile(r, key: arg)
         case ("PUT", "art"):
             guard mode == .merge, let key = arg, let f = r.file else { throw Fail(status: 403, message: "This session only sends songs") }
-            local.attachArt(key, art: f)
+            local.attachArt(key, art: f, artAt: Int64(r.headers["x-pulse-art-at"] ?? "") ?? 0)
             return Self.ok()
         case ("POST", "merge"): return try await merge(r)
         case ("POST", "done"):
