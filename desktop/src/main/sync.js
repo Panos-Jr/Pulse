@@ -55,7 +55,7 @@ class SyncServer extends EventEmitter {
   async start(port = 47800) {
     if (this.server) return this.status();
     for (let p = port; p < port + 10; p++) {
-      try { await this._listen(p); this.port = p; break; } catch (e) { if (e.code !== 'EADDRINUSE') throw e; }
+      try { await this._listen(p); this.port = this.server.address().port; break; } catch (e) { if (e.code !== 'EADDRINUSE') throw e; }   // port 0: any free one
     }
     if (!this.server) throw new Error('No free port for sync');
     try {

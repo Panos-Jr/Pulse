@@ -22,7 +22,8 @@ async function hub() {
   };
   const sync = new SyncServer({ store, artDir: path.join(dir, 'art'), tmpDir: path.join(dir, 'tmp'), remote });
   fs.mkdirSync(path.join(dir, 'art'));
-  const { port } = await sync.start(47900 + Math.floor(Math.random() * 90));
+  // port 0 = a free port picked by the OS (a fixed range can collide with something already on 127.0.0.1)
+  const { port } = await sync.start(0);
   const base = `http://127.0.0.1:${port}/api`;
   return { sync, store, base, added, dir };
 }
