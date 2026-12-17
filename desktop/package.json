@@ -11,6 +11,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "layout": "node scripts/layout.mjs",
     "test": "node --test test/*.test.js",
     "e2e": "node scripts/e2e.mjs",
     "fetch-ytdlp": "node scripts/fetch-ytdlp.js",

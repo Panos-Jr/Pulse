@@ -16,6 +16,8 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: desktop/package-lock.json }
       - run: npm ci
       - run: npm test
+      - name: Full-screen player layout at 10 window sizes
+        run: sudo apt-get install -y -qq xvfb >/dev/null && xvfb-run -a -s "-screen 0 2000x1300x24" npm run layout
 
   android:
     name: Android tests + lint

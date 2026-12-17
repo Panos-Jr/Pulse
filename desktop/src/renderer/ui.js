@@ -474,7 +474,7 @@ export function NowPlaying() {
       ${!MAC && html`<div class="winbtns" style="height:46px"><button onClick=${() => call('win:minimize')}><${Icon} n="min" size="16" /></button><button onClick=${() => call('win:maximize')}><${Icon} n="max" size="15" /></button><button class="close" onClick=${() => call('win:close')}><${Icon} n="close" size="17" /></button></div>`}
     </div>
     <div class=${`body ${hasAny || L.loading ? '' : 'nolyrics'}`}>
-      <div style="display:flex;flex-direction:column;align-items:center;min-width:0">
+      <div class="artcol">
         <div class=${`bigart ${a.paused ? 'paused' : ''}`}>${artUrl(t) ? html`<img src=${artUrl(t)} />` : html`<${Icon} n="note" size="90" />`}</div>
         <div class="titles"><h2 class="ellipsis">${t.title}</h2><p class="ellipsis" style="cursor:pointer" onClick=${() => go({ name: 'artist', id: t.artist })}>${t.artist}</p></div>
       </div>
