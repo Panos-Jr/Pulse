@@ -37,6 +37,9 @@ A music player for Android, iPhone, Windows, macOS and Linux, with downloads fro
 - The newest edit wins, playlist deletions sync, and song deletions never do.
 - Pair a phone with as many computers as you like: "Sync all" makes every computer and the phone end up with the same music, likes and playlists.
 - Phone to phone (iPhone or Android, same Wi-Fi): merge two phones' libraries, or send another phone a few songs or playlists. One phone hosts a short session with a code.
+- Cover art: find it online (Apple Music, Deezer) or use your own image; changes sync everywhere.
+- Lyrics and covers are found even when a song came from a channel that isn't the artist.
+- Updates: every app checks for new versions. Desktop installs with one click and restarts; Android downloads and installs in place; iPhone links to the new .ipa.
 - Away from home: with [Tailscale](https://tailscale.com) on both devices, phones learn the computer's Tailscale address and use it automatically, or you can add any address by hand. The computer has to prove it's the one you paired with before a phone talks to it, so no new code is needed.
 
 **iPhone**
@@ -95,9 +98,20 @@ scripts/ci.sh test        # unit, live-hub and UI tests on a simulator
 scripts/ci.sh ipa         # unsigned build/Pulse-iOS.ipa
 ```
 
-**Releases:** push a tag like `v1.0.1` and [`release.yml`](.github/workflows/release.yml) builds every platform and publishes them.
-To sign Android builds with your own key (so updates install over each other), add these repository secrets:
-`PULSE_KEYSTORE_BASE64`, `PULSE_KEYSTORE_PASSWORD`, `PULSE_KEY_ALIAS`, `PULSE_KEY_PASSWORD`.
+**Releases:** add a section to [`CHANGELOG.md`](CHANGELOG.md), bump the versions, then push a tag like `v1.3.1`. [`release.yml`](.github/workflows/release.yml) builds every platform, writes `latest.json` (what the apps check for updates) and publishes them.
+
+**Android signing (needed for in-place updates):** without these secrets each release is signed with a throwaway key, and Android refuses to update over the previous install. Create a key once and add it:
+
+```bash
+keytool -genkeypair -v -keystore pulse.jks -alias pulse -keyalg RSA -keysize 4096 -validity 36500
+base64 -w0 pulse.jks > pulse.jks.b64        # macOS: base64 -i pulse.jks -o pulse.jks.b64
+gh secret set PULSE_KEYSTORE_BASE64 < pulse.jks.b64
+gh secret set PULSE_KEYSTORE_PASSWORD        # the store password you chose
+gh secret set PULSE_KEY_ALIAS --body pulse
+gh secret set PULSE_KEY_PASSWORD             # the key password (same as the store password unless you set another)
+```
+
+Keep `pulse.jks` and its password somewhere safe: every future release must be signed with it.
 
 **Website:** [`website/`](website) is published by [`pages.yml`](.github/workflows/pages.yml) once GitHub Pages is set to *Source: GitHub Actions*.
 

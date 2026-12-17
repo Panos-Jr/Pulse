@@ -26,6 +26,7 @@ KT = [re.compile(r'^\s*(?:(?:private|internal|override|suspend|operator|inline|p
       re.compile(r'^\s*(?:(?:private|internal|data|sealed|abstract|enum|public)\s+)*(?:class|object|interface)\s+([A-Za-z_][\w]*)')]
 SW = [re.compile(r'^\s*(?:@\w+\s+)*(?:(?:private|fileprivate|internal|public|static|override|mutating|nonisolated|@discardableResult|@MainActor)\s+)*func\s+([A-Za-z_][\w]*)\s*[(<]'),
       re.compile(r'^\s*(?:@\w+\s+)*(?:(?:private|fileprivate|internal|public|final)\s+)*(?:class|struct|enum|protocol|actor)\s+([A-Za-z_][\w]*)')]
+LOCAL = {'only', 'push', 'tryAll', 'score', 'worker', 'sleep', 'squash', 'sub', 'matches', 're', 'close', 'enc', 'str', 'pick', 'list', 'onReceive', 'set', 'has', 'canWrite', 'bySynced'}   # tiny local helpers, described by their callers
 SKIP_KT = {'has', 'stamp', 'read', 'onServiceRegistered', 'onRegistrationFailed', 'onServiceUnregistered', 'onUnregistrationFailed'}   # tiny overrides / local helpers
 SKIP_SW = {'Body', 'Res', 'Meta', 'CodingKeys', 'u32', 'u16', 'str', 'pick', 'stamp', 'makeUIView', 'updateUIView', 'Ok', 'head', 'has'}   # helpers nested in functions
 SKIP = {'if', 'for', 'while', 'switch', 'catch', 'constructor', 'return', 'function'}
@@ -42,7 +43,7 @@ def scan():
         for i, l in enumerate(lines, 1):
             for p in (KT if f.endswith('.kt') else SW if f.endswith('.swift') else JS):
                 m = p.match(l)
-                if not m or m.group(1) in SKIP or (f.endswith('.swift') and m.group(1) in SKIP_SW) or (f.endswith('.kt') and m.group(1) in SKIP_KT): continue
+                if not m or m.group(1) in SKIP or m.group(1) in LOCAL or (f.endswith('.swift') and m.group(1) in SKIP_SW) or (f.endswith('.kt') and m.group(1) in SKIP_KT): continue
                 kind = 'class' if re.search(r'\b(class|object|interface|struct|enum|protocol|actor)\b', l[:m.start(1)]) else 'fn'
                 doc, j = [], i - 2
                 while j >= 0 and re.match(r'^\s*(@[\w()]+\s*)+$', lines[j]): j -= 1   # Swift attributes on their own line

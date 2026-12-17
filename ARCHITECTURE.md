@@ -48,6 +48,22 @@ flowchart LR
 | Playback | Media3 ExoPlayer in a MediaSessionService | `<audio>` → Web Audio graph (EQ, analyser) |
 | Sync | Client (discovery, worker) | Hub (server, pairing, merge) |
 
+## Cover art
+
+Every app can find a cover online or take your own image: [`Artwork`](desktop/src/main/artwork.js#L15) (desktop dialog with a grid of matches and "Choose an image file…"), [`Covers`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L24) + [`CoverDialog`](android/app/src/main/java/dev/pulse/player/ui/CoverDialog.kt#L30) (Android, system photo picker), [`CoverSheet`](ios/Pulse/Views/CoverSheet.swift#L5) (iPhone, PhotosPicker; also from a long-press on the playing cover). "Find missing artwork" fills every song without one.
+
+A changed cover gets a new file name (so no view shows a stale image) and an `artAt` stamp. Sync carries it like likes and lyrics: the manifest lists `artAt`; after sending and receiving songs, the engine fetches covers that are newer on the other side and uploads its own newer ones with `X-Pulse-Art-At` ([`receiveArt`](desktop/src/main/sync.js#L240) ignores an older one). Hubs and phones from before 1.3 have no `artAt`, which reads as 0.
+
+## Updates
+
+Every release publishes `latest.json` at a fixed link, `https://github.com/Panos-Jr/Pulse/releases/latest/download/latest.json`, written by `scripts/make-latest.js`. It holds the version, the notes from `CHANGELOG.md`, and each file's URL, size and SHA-256. That gives one hard-coded link that always points at the newest release, with no API limits and no commits needed to publish.
+
+| | How it updates |
+|---|---|
+| Desktop ([`Updater`](desktop/src/main/updater.js#L49)) | Checks at start and every 6 h. Windows installs run the new setup silently (`/S --force-run`, it relaunches Pulse); macOS swaps the app bundle after Pulse quits and reopens it; an AppImage replaces itself and restarts. Portable zips, `.deb` and read-only locations get the download page ([`installKind`](desktop/src/main/updater.js#L33)). Every download is checked against the release's size and SHA-256 first. |
+| Android ([`Updater`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L27)) | Checks every 12 h, downloads the APK for the phone's CPU, verifies it ([`saveVerified`](android/app/src/main/java/dev/pulse/player/update/Updates.kt#L43)) and installs it through `PackageInstaller` (Android asks you to confirm). In-place updates keep the library, which needs every release signed with the same key (the `PULSE_KEYSTORE…` secrets). |
+| iPhone ([`UpdateChecker`](ios/Pulse/Core/Updates.swift#L7)) | A sideloaded app can't replace itself, so it shows what's new with links to the new `.ipa` and Sideloadly. |
+
 ## Shared rules (two languages, one behaviour)
 
 The apps share no code (the iPhone app adds Swift versions of LRC parsing, sync keys and merge rules, pinned by the same fixtures), but a few rules must behave **identically**. Each is implemented twice and pinned by tests with the same fixtures:
@@ -117,17 +133,28 @@ yt-dlp is a command-line program; Pulse runs it as a subprocess and **never scra
 
 ## Lyrics
 
-- **Source:** [LRCLIB](https://lrclib.net). [`find`](desktop/src/main/lyrics.js#L32) tries an exact match on title, artist and length (`/api/get`), then a search filtered to ±8 s, preferring synced results.
-- **Reliability:** HTTP calls retry network errors, 429 and 5xx with backoff ([`get`](desktop/src/main/lyrics.js#L12), [`get`](android/app/src/main/java/dev/pulse/player/download/Http.kt#L17)). A network failure returns `failed` and **never** marks a song "no lyrics", so it's retried later.
-- **Batches:** 3 requests in flight, then a slower second pass over failures ([`fetchMany`](desktop/src/main/lyrics.js#L72), [`fetchMissing`](android/app/src/main/java/dev/pulse/player/lyrics/LyricsRepository.kt#L41)). On Android the batch is a foreground WorkManager job ([`doWork`](android/app/src/main/java/dev/pulse/player/lyrics/LyricsWorker.kt#L51)) that waits for a connection and survives the screen turning off. Before that change, Android cut background network access and batches silently half-finished.
+- **Source:** [LRCLIB](https://lrclib.net), searched by the shared lookup plan (see "Finding the real song" below): [`findLyrics`](desktop/src/main/lookup.js#L84), [`findLyrics`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L79), [`findLyrics`](ios/Pulse/Core/Lookup.swift#L86).
+- **Reliability:** HTTP calls retry network errors, 429 and 5xx with backoff ([`getJson`](desktop/src/main/lookup.js#L65), [`get`](android/app/src/main/java/dev/pulse/player/download/Http.kt#L17)). A network failure returns `failed` and **never** marks a song "no lyrics", so it's retried later.
+- **Batches:** 3 requests in flight, then a slower second pass over failures ([`fetchMany`](desktop/src/main/lyrics.js#L39), [`fetchMissing`](android/app/src/main/java/dev/pulse/player/lyrics/LyricsRepository.kt#L41)). On Android the batch is a foreground WorkManager job ([`doWork`](android/app/src/main/java/dev/pulse/player/lyrics/LyricsWorker.kt#L51)) that waits for a connection and survives the screen turning off. Before that change, Android cut background network access and batches silently half-finished.
 - **Display:** LRC is parsed to sorted `{t, text}` lines. The active line is a binary search ([`activeIndex`](desktop/src/renderer/lrc.js#L21)) at about 60 fps, with a 150–200 ms lead so the highlight lands as the word is sung, plus the per-song offset the user can nudge. Android auto-scroll pauses for 3 s after a manual scroll ([`SyncedLyrics`](android/app/src/main/java/dev/pulse/player/ui/NowPlaying.kt#L253)).
-- **Offline files:** lyrics are stored in the library and, for songs in the Pulse folder, as a `.lrc` next to the audio ([`writeLrc`](desktop/src/main/lyrics.js#L63)). Importers read sidecar `.lrc` files too.
+- **Offline files:** lyrics are stored in the library and, for songs in the Pulse folder, as a `.lrc` next to the audio ([`writeLrc`](desktop/src/main/lyrics.js#L30), [`writeLrc`](ios/Pulse/Core/Library.swift#L133), and on Android [`LrcFiles`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L19) through a one-time folder grant, since MediaStore only takes audio in Music/). Importers read sidecar `.lrc` files too, so lyrics survive a reinstall.
+
+### Finding the real song (lyrics and covers)
+
+Downloads often come from channels that aren't the artist, with titles full of noise. [`lookupPlan`](desktop/src/main/lookup.js#L37) ([`plan`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L46), [`plan`](ios/Pulse/Core/Lookup.swift#L47)) turns a title and uploader into ordered searches:
+
+1. clean the title: strip "(Official Video)", "[Lyrics]", "feat. …", "| promo", trailing "OST" and similar ([`cleanTitle`](desktop/src/main/lookup.js#L28));
+2. if the title reads "Artist - Song" (dash outside brackets), try that artist first;
+3. then the uploader, minus "VEVO", " - Topic", "Official";
+4. finally the title alone, accepted only when the length matches within 5 s (or the title matches exactly when the length is unknown).
+
+All three apps run the same cases from `desktop/test/fixtures/lookup-cases.json`. Covers use the same plan against Apple Music (iTunes Search) and Deezer ([`findArtwork`](desktop/src/main/lookup.js#L111)): results are scored (exact title, right artist, closest length; remixes, live and instrumental versions last unless the song is one), and one tile is kept per album.
 
 ## Library & storage
 
-**Desktop:** [`Store`](desktop/src/main/store.js#L28) keeps tracks, playlists, playlist tombstones and settings in `library.json`. Writes are debounced (400 ms) and atomic: written to a temp file, then renamed. A corrupt file is kept aside rather than crashing. Tracks reference files by absolute path. The renderer receives everything **except lyrics text** ([`publicState`](desktop/src/main/store.js#L86)), which it fetches per song.
+**Desktop:** [`Store`](desktop/src/main/store.js#L29) keeps tracks, playlists, playlist tombstones and settings in `library.json`. Writes are debounced (400 ms) and atomic: written to a temp file, then renamed. A corrupt file is kept aside rather than crashing. Tracks reference files by absolute path. The renderer receives everything **except lyrics text** ([`publicState`](desktop/src/main/store.js#L87)), which it fetches per song.
 
-**Android:** Room ([`AppDatabase`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L86), schema v3). Files live in public `Music/Pulse` via **MediaStore** ([`publish`](android/app/src/main/java/dev/pulse/player/library/MusicStore.kt#L36)). Downloads go to private storage first, then are copied in with `IS_PENDING`. Imported files are **linked, not copied**. MediaStore URIs are preferred over per-file SAF grants ([`preferMediaUri`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L159)) because Android caps persisted grants per app. Migrations rebuild tables with Room's exact `CREATE` SQL so schema validation passes; they're verified against real SQLite (see [Testing](#testing--ci)).
+**Android:** Room ([`AppDatabase`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L92), schema v3). Files live in public `Music/Pulse` via **MediaStore** ([`publish`](android/app/src/main/java/dev/pulse/player/library/MusicStore.kt#L36)). Downloads go to private storage first, then are copied in with `IS_PENDING`. Imported files are **linked, not copied**. MediaStore URIs are preferred over per-file SAF grants ([`preferMediaUri`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L170)) because Android caps persisted grants per app. Migrations rebuild tables with Room's exact `CREATE` SQL so schema validation passes; they're verified against real SQLite (see [Testing](#testing--ci)).
 
 **Origins:** `download` / `sync` files belong to Pulse, so deleting the song deletes the file. `import` / `folder` files belong to you, so deleting only unlinks them. On desktop the file goes to the OS trash.
 
@@ -143,7 +170,7 @@ flowchart LR
   AN -.-> V[Visualizer canvas]
 ```
 
-The custom `pulse://` protocol ([`serveFile`](desktop/src/main/main.js#L40)) is the subtle part:
+The custom `pulse://` protocol ([`serveFile`](desktop/src/main/main.js#L42)) is the subtle part:
 - **Range requests** (206 Partial Content), or seeking breaks.
 - **CORS headers** plus `crossOrigin="anonymous"`. Otherwise Chromium treats the audio as cross-origin and `MediaElementSource` outputs **pure silence**.
 - It serves files **by track id only**, never by raw path, so a page can't read arbitrary files.
@@ -177,9 +204,9 @@ flowchart TB
 - **The main window is the player.** The mini player, desktop-lyrics overlay and tray are remote controls: they send `player:command`, and the main window broadcasts `player:state` (title, progress, current and next lyric line, line start and end for the karaoke fill) every 100 ms. See [`broadcast`](desktop/src/renderer/core.js#L133).
 - **UI state:** one mutable object `A` plus `bump()`, which coalesces re-renders to one per animation frame ([`bump`](desktop/src/renderer/core.js#L24)). Playback position is separate ([`usePosition`](desktop/src/renderer/core.js#L43)), so only progress bars and lyrics re-render at 60 fps.
 - **Song table:** virtualised. Only the visible rows plus 8 above and below are rendered, at a fixed 54 px row height ([`TrackTable`](desktop/src/renderer/ui.js#L91)), so it stays smooth with tens of thousands of songs. Selection works like a file explorer, and dragging sends `application/x-pulse-tracks`.
-- **Windows:** frameless with custom controls, except macOS (traffic lights). The overlay is transparent and always on top at `screen-saver` level, visible on full-screen spaces. Locking it calls `setIgnoreMouseEvents(true, {forward: true})` ([`applyOverlayLock`](desktop/src/main/main.js#L134)).
+- **Windows:** frameless with custom controls, except macOS (traffic lights). The overlay is transparent and always on top at `screen-saver` level, visible on full-screen spaces. Locking it calls `setIgnoreMouseEvents(true, {forward: true})` ([`applyOverlayLock`](desktop/src/main/main.js#L136)).
 - **Accent colour:** the cover is drawn at 24×24 and pixels are bucketed into 18 hues. The bucket that's both popular and saturated wins, pinned to 72 % lightness ([`applyAccent`](desktop/src/renderer/core.js#L151)).
-- **Input:** global keys ([`App`](desktop/src/renderer/app.js#L8) and the listeners after it), Ctrl+V anywhere for links, drag and drop of files, folders or links, and a command palette ([`Palette`](desktop/src/renderer/ui.js#L563)). Global hotkeys are registered in the main process.
+- **Input:** global keys ([`App`](desktop/src/renderer/app.js#L8) and the listeners after it), Ctrl+V anywhere for links, drag and drop of files, folders or links, and a command palette ([`Palette`](desktop/src/renderer/ui.js#L612)). Global hotkeys are registered in the main process.
 
 **Packaging:** electron-builder. `scripts/fetch-ytdlp.js` drops each platform's yt-dlp into `vendor/<os>`, which ships as `resources/bin`. On first run it's copied to the app's data folder so it can self-update without admin rights ([`_install`](desktop/src/main/engine.js#L27)).
 
@@ -211,12 +238,12 @@ sequenceDiagram
   I->>H: normal sync (manifest → GET /api/file/:key …)
 ```
 
-- **Hub side:** [`remoteDownload`](desktop/src/main/sync.js#L272), [`remoteJobs`](desktop/src/main/sync.js#L278) and [`remoteSearch`](desktop/src/main/sync.js#L286) call a small `remote` interface that `main.js` wires to the real downloader. `GET /api/hello` advertises `features: ["download","search"]`, so older hubs are detected and the phone asks you to update Pulse on the computer. Jobs started from a phone show "from <device>" in the desktop's Downloads view.
+- **Hub side:** [`remoteDownload`](desktop/src/main/sync.js#L282), [`remoteJobs`](desktop/src/main/sync.js#L288) and [`remoteSearch`](desktop/src/main/sync.js#L296) call a small `remote` interface that `main.js` wires to the real downloader. `GET /api/hello` advertises `features: ["download","search"]`, so older hubs are detected and the phone asks you to update Pulse on the computer. Jobs started from a phone show "from <device>" in the desktop's Downloads view.
 - **State:** [`AppModel`](ios/Pulse/PulseApp.swift#L5) owns everything; the classes are `@Observable` so SwiftUI redraws only what read a changed property. The playback position is a separate [`PlaybackClock`](ios/Pulse/Core/Player.swift#L8), so the 10-per-second updates redraw just the progress bars and lyrics.
 - **Library:** [`Library`](ios/Pulse/Core/Library.swift#L7) keeps songs and playlists in one JSON file (debounced atomic writes), audio in `Documents/Pulse` (visible in the Files app thanks to `UIFileSharingEnabled`), and art in Application Support. Files you drop into that folder are picked up by [`scanFolder`](ios/Pulse/Core/Importer.swift#L51) when the app comes to the foreground; tags and artwork come from AVFoundation ([`add`](ios/Pulse/Core/Importer.swift#L66)), and a same-named `.lrc` becomes lyrics.
 - **Playback:** [`Player`](ios/Pulse/Core/Player.swift#L12) wraps `AVPlayer` with the background-audio mode, a queue with shuffle and repeat, headphone-unplug pause, interruption handling (calls, Siri), and lock-screen / Control Center controls via `MPRemoteCommandCenter` and [`updateNowPlaying`](ios/Pulse/Core/Player.swift#L148).
-- **Lyrics:** [`Lrc`](ios/Pulse/Core/Lyrics.swift#L6) is the same parser as the other apps; [`LrcLib`](ios/Pulse/Core/Lyrics.swift#L43) uses the same lookup order (exact, then search within ±8 s), and failures throw so a network blip never marks a song as having no lyrics. Batches run three at a time with a retry pass ([`fetchMissing`](ios/Pulse/Core/Lyrics.swift#L103)).
-- **Sync:** [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L35) is a straight port of the Kotlin engine behind the same `SyncLocal` seam; [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L95) hashes files off the main thread once and caches the key. [`Discovery`](ios/Pulse/Sync/Discovery.swift#L7) browses Bonjour with `NWBrowser` and resolves a service to IPv4 by opening a throwaway connection ([`resolve`](ios/Pulse/Sync/Discovery.swift#L45)). The token lives in the Keychain ([`Keychain`](ios/Pulse/Sync/Keychain.swift#L5)). [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L312) watches the computer's downloads and starts a sync when one finishes.
+- **Lyrics:** [`Lrc`](ios/Pulse/Core/Lyrics.swift#L6) is the same parser as the other apps; [`LrcLib`](ios/Pulse/Core/Lyrics.swift#L44) uses the shared lookup plan, and failures throw so a network blip never marks a song as having no lyrics. Batches run three at a time with a retry pass ([`fetchMissing`](ios/Pulse/Core/Lyrics.swift#L73)).
+- **Sync:** [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L35) is a straight port of the Kotlin engine behind the same `SyncLocal` seam; [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L111) hashes files off the main thread once and caches the key. [`Discovery`](ios/Pulse/Sync/Discovery.swift#L7) browses Bonjour with `NWBrowser` and resolves a service to IPv4 by opening a throwaway connection ([`resolve`](ios/Pulse/Sync/Discovery.swift#L45)). The token lives in the Keychain ([`Keychain`](ios/Pulse/Sync/Keychain.swift#L5)). [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L312) watches the computer's downloads and starts a sync when one finishes.
 - **Permissions:** `NSLocalNetworkUsageDescription` + `NSBonjourServices` for discovery, and ATS allows plain HTTP to local addresses for the hub.
 - **Distribution:** CI builds an unsigned `Pulse-iOS.ipa` (`CODE_SIGNING_ALLOWED=NO`, `Payload/Pulse.app` zipped). [Sideloadly](https://sideloadly.io/index.html) signs it with your Apple ID when installing; free accounts need a re-sign every 7 days.
 
@@ -255,11 +282,11 @@ sequenceDiagram
 | Playlists | The newer of `updatedAt` or `deletedAt` wins. Deletions are tombstones, so they travel; a later rename revives a deleted playlist |
 | Songs | Union. **Deletions never sync** |
 
-**Pairing and security:** a 6-digit code (`crypto.randomInt`), valid for 5 minutes with 8 attempts. Pairing returns a 256-bit token; the hub stores only its SHA-256 ([`pair`](desktop/src/main/sync.js#L158), [`device`](desktop/src/main/sync.js#L106)). Traffic is plain HTTP on the LAN; Android enables cleartext in `network_security_config.xml`. That's fine for a home network; TLS with a pinned self-signed certificate is the upgrade path.
+**Pairing and security:** a 6-digit code (`crypto.randomInt`), valid for 5 minutes with 8 attempts. Pairing returns a 256-bit token; the hub stores only its SHA-256 ([`pair`](desktop/src/main/sync.js#L159), [`device`](desktop/src/main/sync.js#L107)). Traffic is plain HTTP on the LAN; Android enables cleartext in `network_security_config.xml`. That's fine for a home network; TLS with a pinned self-signed certificate is the upgrade path.
 
 **Discovery:** the desktop publishes with `bonjour-service`, and the phone browses with `NsdManager`, resolving one service at a time because older Android allows only one resolve in flight ([`next`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L45)). If a paired computer's IP changes, [`findOnce`](android/app/src/main/java/dev/pulse/player/sync/Discovery.kt#L67) finds it again by name before the sync starts.
 
-**Engine** ([`run`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L45)) is plain Kotlin behind a `SyncLocal` interface. The Android implementation is [`AndroidSyncLocal`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L20), and tests use an in-memory fake, which is how it was tested against the real Node hub.
+**Engine** ([`run`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L45)) is plain Kotlin behind a `SyncLocal` interface. The Android implementation is [`AndroidSyncLocal`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L21), and tests use an in-memory fake, which is how it was tested against the real Node hub.
 
 ### Several computers per phone
 
@@ -282,7 +309,7 @@ Sessions are deliberately short-lived: a fresh 6-digit code (8 tries), one guest
 
 ### Reaching the computer from anywhere (alternative addresses)
 
-A pairing is tied to the computer, not to one IP. Phones keep a list of addresses: the one they paired on, the ones the computer reports in each manifest (labelled `lan`, `tailscale` or `other` by [`addressKind`](desktop/src/main/sync.js#L20)), and any you type in. Before each sync they try them all at once ([`connect`](ios/Pulse/Sync/SyncManager.swift#L178), [`find`](android/app/src/main/java/dev/pulse/player/sync/SyncConnect.kt#L14)) and use the first that answers.
+A pairing is tied to the computer, not to one IP. Phones keep a list of addresses: the one they paired on, the ones the computer reports in each manifest (labelled `lan`, `tailscale` or `other` by [`addressKind`](desktop/src/main/sync.js#L21)), and any you type in. Before each sync they try them all at once ([`connect`](ios/Pulse/Sync/SyncManager.swift#L178), [`find`](android/app/src/main/java/dev/pulse/player/sync/SyncConnect.kt#L14)) and use the first that answers.
 
 The pairing code protected the first meeting; for new addresses the protection is a challenge–response, so typing an address needs no code. A phone must never send its bearer token to a machine that merely *says* it's your computer (same name, same port: easy to fake), so:
 
@@ -297,7 +324,7 @@ sequenceDiagram
   P->>X: GET /api/manifest (Authorization: Bearer token)
 ```
 
-The id reveals nothing usable (it's a hash of a hash), the nonce is fresh each time so proofs can't be replayed, and only a hub that stored this phone's sha256(token) at pairing can compute the HMAC ([`verify`](desktop/src/main/sync.js#L150), [`verifyProof`](desktop/src/main/sync.js#L18); phone side [`verifyProof`](ios/Pulse/Sync/SyncRules.swift#L36), [`verifyProof`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L28), all pinned to one test vector). A hub from Pulse 1.1.0 has no `/verify`; phones then fall back to the plain old check, but only for the exact address they paired on.
+The id reveals nothing usable (it's a hash of a hash), the nonce is fresh each time so proofs can't be replayed, and only a hub that stored this phone's sha256(token) at pairing can compute the HMAC ([`verify`](desktop/src/main/sync.js#L151), [`verifyProof`](desktop/src/main/sync.js#L19); phone side [`verifyProof`](ios/Pulse/Sync/SyncRules.swift#L36), [`verifyProof`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L28), all pinned to one test vector). A hub from Pulse 1.1.0 has no `/verify`; phones then fall back to the plain old check, but only for the exact address they paired on.
 
 With Tailscale on both devices, the computer's `100.x` address is learned at the first sync at home, and later syncs, downloads and searches work on mobile data with nothing to set up.
 
@@ -340,6 +367,18 @@ With Tailscale on both devices, the computer's `100.x` address is learned at the
 Every function and class, by file. Click a name to jump to its line.
 
 ### Desktop · main process
+
+#### [`main/artwork.js`](desktop/src/main/artwork.js)
+
+| Name | | What it does |
+|---|---|---|
+| [`sniff`](desktop/src/main/artwork.js#L12) |  | Image type from the first bytes (JPEG, PNG, WebP), or null. |
+| [`safe`](desktop/src/main/artwork.js#L13) |  | A song id made safe for a file name. |
+| [`Artwork`](desktop/src/main/artwork.js#L15) | class | Cover art for desktop songs: search online, apply a result, use an image file, or fill every missing cover in the background. |
+| [`search`](desktop/src/main/artwork.js#L19) |  | Cover candidates for one song, best first. */ |
+| [`apply`](desktop/src/main/artwork.js#L40) |  | Downloads a cover from a search result (https only, images only, ≤ 15 MB). */ |
+| [`fromFile`](desktop/src/main/artwork.js#L51) |  | Uses an image file from disk. */ |
+| [`findMissing`](desktop/src/main/artwork.js#L58) |  | Gives every song without a cover the best match found online. */ |
 
 #### [`main/downloader.js`](desktop/src/main/downloader.js)
 
@@ -393,46 +432,62 @@ Every function and class, by file. Click a name to jump to its line.
 | [`rescan`](desktop/src/main/importer.js#L93) |  | Adds anything new in the Pulse folder + remembered folders; drops songs whose file is gone. */ |
 | [`watch`](desktop/src/main/importer.js#L113) |  | Live: drop files into the Pulse folder and they appear. */ |
 
+#### [`main/lookup.js`](desktop/src/main/lookup.js)
+
+| Name | | What it does |
+|---|---|---|
+| [`dashIndex`](desktop/src/main/lookup.js#L15) |  | Index of the first " - " (or en/em dash) outside (…)/[…], or -1. */ |
+| [`cleanTitle`](desktop/src/main/lookup.js#L28) |  | Title without video noise, features or promo tails. */ |
+| [`cleanArtist`](desktop/src/main/lookup.js#L30) |  | Artist without channel suffixes; '' when it's unknown. */ |
+| [`lookupPlan`](desktop/src/main/lookup.js#L37) |  | Ordered searches for a song: withArtist: [title, artist] pairs, most likely first ("Artist - Title" in the title beats the uploader) titleOnly:  titles to search on their own; only trusted when the duration matches |
+| [`add`](desktop/src/main/lookup.js#L40) |  | Adds a (title, artist) search to the plan unless it's already there. |
+| [`norm`](desktop/src/main/lookup.js#L52) |  | Lower-case, accent-free, punctuation-free text for comparing titles. |
+| [`sameTitle`](desktop/src/main/lookup.js#L54) |  | Loose title match: same words, or one contains the other (for "Song" vs "Song (Remastered 2011)"). */ |
+| [`closeDuration`](desktop/src/main/lookup.js#L58) |  | True when two lengths are within a tolerance (or one is unknown). |
+| [`getJson`](desktop/src/main/lookup.js#L65) |  | GET JSON with 3 tries and backoff; 404 → null; other client errors throw. |
+| [`pickLyrics`](desktop/src/main/lookup.js#L80) |  | An LRCLIB record → { synced, plain } (instrumentals get a ♪ line). |
+| [`hasLyrics`](desktop/src/main/lookup.js#L81) |  | Whether an LRCLIB record has any lyrics (or is marked instrumental). |
+| [`findLyrics`](desktop/src/main/lookup.js#L84) |  | Lyrics for a song, following lookupPlan. Throws on network failure (so nothing is marked "not found" by mistake). */ |
+| [`big`](desktop/src/main/lookup.js#L108) |  | ── artwork (iTunes Search, then Deezer) ───────────────────── |
+| [`findArtwork`](desktop/src/main/lookup.js#L111) |  | Up to `limit` cover candidates [{ url, thumb, title, artist, album, source }], best first. */ |
+| [`fromItunes`](desktop/src/main/lookup.js#L122) |  | An iTunes Search result → cover candidate (1200 px image, 300 px thumbnail). |
+| [`fromDeezer`](desktop/src/main/lookup.js#L123) |  | A Deezer search result → cover candidate. |
+
 #### [`main/lyrics.js`](desktop/src/main/lyrics.js)
 
 | Name | | What it does |
 |---|---|---|
-| [`sleep`](desktop/src/main/lyrics.js#L10) |  | Promise delay. |
-| [`get`](desktop/src/main/lyrics.js#L12) |  | GET JSON from LRCLIB with 3 attempts and backoff on network errors, 429 and 5xx; 404 → null. |
-| [`pick`](desktop/src/main/lyrics.js#L27) |  | Extracts synced/plain lyrics from an LRCLIB record ("♪ Instrumental ♪" for instrumentals). |
-| [`find`](desktop/src/main/lyrics.js#L32) |  | Exact lookup (title + artist + duration), then search filtered to ±8 s, preferring synced lyrics. |
-| [`close`](desktop/src/main/lyrics.js#L41) |  | Duration closeness test for search results. |
-| [`Lyrics`](desktop/src/main/lyrics.js#L46) | class | Lyrics service: single fetch, .lrc writing, batch job with progress. |
-| [`fetch`](desktop/src/main/lyrics.js#L50) |  | 'found' \| 'notfound' \| 'failed' */ |
-| [`writeLrc`](desktop/src/main/lyrics.js#L63) |  | Keeps a .lrc next to songs in the Pulse folder, so other players (and the phone app) see them too. */ |
-| [`fetchMany`](desktop/src/main/lyrics.js#L72) |  | Batch with 3 in flight, then a slower second pass for anything that hit a network error. */ |
-| [`run`](desktop/src/main/lyrics.js#L79) |  | Batch body: 3 workers, then a slower second pass over network failures. |
-| [`worker`](desktop/src/main/lyrics.js#L82) |  | One batch worker pulling songs off the shared index. |
+| [`find`](desktop/src/main/lyrics.js#L11) |  | Lyrics lookup (see lookup.js): exact match, then "Artist - Title" from the title, then title only with a matching length. */ |
+| [`Lyrics`](desktop/src/main/lyrics.js#L13) | class | Lyrics service: single fetch, .lrc writing, batch job with progress. |
+| [`fetch`](desktop/src/main/lyrics.js#L17) |  | 'found' \| 'notfound' \| 'failed' */ |
+| [`writeLrc`](desktop/src/main/lyrics.js#L30) |  | Keeps a .lrc next to songs in the Pulse folder, so other players (and the phone app) see them too. */ |
+| [`fetchMany`](desktop/src/main/lyrics.js#L39) |  | Batch with 3 in flight, then a slower second pass for anything that hit a network error. */ |
+| [`run`](desktop/src/main/lyrics.js#L46) |  | Batch body: 3 workers, then a slower second pass over network failures. |
 
 #### [`main/main.js`](desktop/src/main/main.js)
 
 | Name | | What it does |
 |---|---|---|
-| [`R`](desktop/src/main/main.js#L26) |  | Path inside src/. |
-| [`windows`](desktop/src/main/main.js#L34) |  | ── Broadcast to every window ───────────────────────────────── |
-| [`send`](desktop/src/main/main.js#L35) |  | Broadcasts an IPC message to every open window. |
-| [`pushState`](desktop/src/main/main.js#L37) |  | Debounced (120 ms) push of the library to the windows. |
-| [`serveFile`](desktop/src/main/main.js#L40) |  | ── Media + art over pulse:// (range requests so seeking works, CORS so the visualizer can read audio) |
-| [`handleProtocol`](desktop/src/main/main.js#L55) |  | `pulse://media/<id>` and `pulse://art/<id>` → the file of a known track (ids only, never raw paths). |
-| [`webPrefs`](desktop/src/main/main.js#L65) |  | ── Windows ────────────────────────────────────────────────── |
-| [`createMain`](desktop/src/main/main.js#L68) |  | Creates the main window (frameless except macOS), restores its bounds, implements close-to-tray. |
-| [`saveBounds`](desktop/src/main/main.js#L79) |  | Saves the window position and size. |
-| [`toggleMini`](desktop/src/main/main.js#L90) |  | Shows the always-on-top mini player and hides the main window, or the reverse. |
-| [`toggleOverlay`](desktop/src/main/main.js#L114) |  | Creates/closes the transparent always-on-top desktop-lyrics window. |
-| [`save`](desktop/src/main/main.js#L127) |  | Saves the overlay bounds. |
-| [`applyOverlayLock`](desktop/src/main/main.js#L134) |  | Locked overlay ignores the mouse (clicks pass through to the window behind). |
-| [`createTray`](desktop/src/main/main.js#L142) |  | ── Tray ───────────────────────────────────────────────────── |
-| [`updateTray`](desktop/src/main/main.js#L151) |  | Rebuilds the tray menu (now playing, controls, window toggles). |
-| [`cmd`](desktop/src/main/main.js#L153) |  | Tray menu item that sends a player command to the main window. |
-| [`inMusicDir`](desktop/src/main/main.js#L175) |  | Is a path inside the Pulse music folder (i.e. a file Pulse may delete)? |
-| [`ipc`](desktop/src/main/main.js#L177) |  | Registers every IPC handler (library, playlists, downloads, lyrics, import, settings, sync, windows, player relay). |
-| [`h`](desktop/src/main/main.js#L178) |  | Shorthand for `ipcMain.handle` that drops the event argument. |
-| [`reg`](desktop/src/main/main.js#L334) |  | Registers a global hotkey, ignoring conflicts. |
+| [`R`](desktop/src/main/main.js#L28) |  | Path inside src/. |
+| [`windows`](desktop/src/main/main.js#L36) |  | ── Broadcast to every window ───────────────────────────────── |
+| [`send`](desktop/src/main/main.js#L37) |  | Broadcasts an IPC message to every open window. |
+| [`pushState`](desktop/src/main/main.js#L39) |  | Debounced (120 ms) push of the library to the windows. |
+| [`serveFile`](desktop/src/main/main.js#L42) |  | ── Media + art over pulse:// (range requests so seeking works, CORS so the visualizer can read audio) |
+| [`handleProtocol`](desktop/src/main/main.js#L57) |  | `pulse://media/<id>` and `pulse://art/<id>` → the file of a known track (ids only, never raw paths). |
+| [`webPrefs`](desktop/src/main/main.js#L67) |  | ── Windows ────────────────────────────────────────────────── |
+| [`createMain`](desktop/src/main/main.js#L70) |  | Creates the main window (frameless except macOS), restores its bounds, implements close-to-tray. |
+| [`saveBounds`](desktop/src/main/main.js#L81) |  | Saves the window position and size. |
+| [`toggleMini`](desktop/src/main/main.js#L92) |  | Shows the always-on-top mini player and hides the main window, or the reverse. |
+| [`toggleOverlay`](desktop/src/main/main.js#L116) |  | Creates/closes the transparent always-on-top desktop-lyrics window. |
+| [`save`](desktop/src/main/main.js#L129) |  | Saves the overlay bounds. |
+| [`applyOverlayLock`](desktop/src/main/main.js#L136) |  | Locked overlay ignores the mouse (clicks pass through to the window behind). |
+| [`createTray`](desktop/src/main/main.js#L144) |  | ── Tray ───────────────────────────────────────────────────── |
+| [`updateTray`](desktop/src/main/main.js#L153) |  | Rebuilds the tray menu (now playing, controls, window toggles). |
+| [`cmd`](desktop/src/main/main.js#L155) |  | Tray menu item that sends a player command to the main window. |
+| [`inMusicDir`](desktop/src/main/main.js#L177) |  | Is a path inside the Pulse music folder (i.e. a file Pulse may delete)? |
+| [`ipc`](desktop/src/main/main.js#L179) |  | Registers every IPC handler (library, playlists, downloads, lyrics, import, settings, sync, windows, player relay). |
+| [`h`](desktop/src/main/main.js#L180) |  | Shorthand for `ipcMain.handle` that drops the event argument. |
+| [`reg`](desktop/src/main/main.js#L355) |  | Registers a global hotkey, ignoring conflicts. |
 
 #### [`main/parse.js`](desktop/src/main/parse.js)
 
@@ -465,72 +520,73 @@ Every function and class, by file. Click a name to jump to its line.
 | Name | | What it does |
 |---|---|---|
 | [`invoke`](desktop/src/main/preload.js#L4) |  | Creates an IPC invoker for a whitelisted channel. |
-| [`fn`](desktop/src/main/preload.js#L23) |  | IPC listener wrapper that drops the event object. |
+| [`fn`](desktop/src/main/preload.js#L24) |  | IPC listener wrapper that drops the event object. |
 
 #### [`main/store.js`](desktop/src/main/store.js)
 
 | Name | | What it does |
 |---|---|---|
 | [`DEFAULT_SETTINGS`](desktop/src/main/store.js#L8) |  | Every setting and its default (music folder, EQ, queue, sync, window bounds…). |
-| [`Store`](desktop/src/main/store.js#L28) | class | Library + settings in one JSON file with debounced atomic writes and change events. |
-| [`save`](desktop/src/main/store.js#L45) |  | ── persistence ── |
-| [`flush`](desktop/src/main/store.js#L50) |  | Writes to a temp file then renames over the real one (never leaves a half-written library). |
-| [`tracks`](desktop/src/main/store.js#L59) |  | ── tracks ── |
-| [`track`](desktop/src/main/store.js#L60) |  | Track by id. |
-| [`upsert`](desktop/src/main/store.js#L61) |  | Inserts or merges a track, with defaults for counters and flags. |
-| [`patch`](desktop/src/main/store.js#L67) |  | Updates fields of an existing track. |
-| [`remove`](desktop/src/main/store.js#L73) |  | Deletes tracks and drops them from playlists (stamping those playlists as changed). |
-| [`knownPaths`](desktop/src/main/store.js#L79) |  | Set of normalized paths already in the library (import dedupe). |
-| [`publicState`](desktop/src/main/store.js#L86) |  | Library as sent to the UI: lyrics text stays here (fetched per song), only a flag goes over. */ |
-| [`createPlaylist`](desktop/src/main/store.js#L94) |  | ── playlists ── |
-| [`playlist`](desktop/src/main/store.js#L100) |  | Playlist by id. |
-| [`updatePlaylist`](desktop/src/main/store.js#L101) |  | Renames/reorders a playlist and stamps `updatedAt` for sync. |
-| [`deletePlaylist`](desktop/src/main/store.js#L102) |  | Deletes a playlist and leaves a dated tombstone so the deletion syncs. |
-| [`addToPlaylist`](desktop/src/main/store.js#L107) |  | Adds songs not already present (optionally at an index). |
-| [`settings`](desktop/src/main/store.js#L117) |  | ── settings ── |
-| [`setSettings`](desktop/src/main/store.js#L118) |  | Merges a settings patch and saves. |
-| [`norm`](desktop/src/main/store.js#L121) |  | Path normalization for comparisons (lower-case on Windows). |
+| [`Store`](desktop/src/main/store.js#L29) | class | Library + settings in one JSON file with debounced atomic writes and change events. |
+| [`save`](desktop/src/main/store.js#L46) |  | ── persistence ── |
+| [`flush`](desktop/src/main/store.js#L51) |  | Writes to a temp file then renames over the real one (never leaves a half-written library). |
+| [`tracks`](desktop/src/main/store.js#L60) |  | ── tracks ── |
+| [`track`](desktop/src/main/store.js#L61) |  | Track by id. |
+| [`upsert`](desktop/src/main/store.js#L62) |  | Inserts or merges a track, with defaults for counters and flags. |
+| [`patch`](desktop/src/main/store.js#L68) |  | Updates fields of an existing track. |
+| [`remove`](desktop/src/main/store.js#L74) |  | Deletes tracks and drops them from playlists (stamping those playlists as changed). |
+| [`knownPaths`](desktop/src/main/store.js#L80) |  | Set of normalized paths already in the library (import dedupe). |
+| [`publicState`](desktop/src/main/store.js#L87) |  | Library as sent to the UI: lyrics text stays here (fetched per song), only a flag goes over. */ |
+| [`createPlaylist`](desktop/src/main/store.js#L95) |  | ── playlists ── |
+| [`playlist`](desktop/src/main/store.js#L101) |  | Playlist by id. |
+| [`updatePlaylist`](desktop/src/main/store.js#L102) |  | Renames/reorders a playlist and stamps `updatedAt` for sync. |
+| [`deletePlaylist`](desktop/src/main/store.js#L103) |  | Deletes a playlist and leaves a dated tombstone so the deletion syncs. |
+| [`addToPlaylist`](desktop/src/main/store.js#L108) |  | Adds songs not already present (optionally at an index). |
+| [`settings`](desktop/src/main/store.js#L118) |  | ── settings ── |
+| [`setSettings`](desktop/src/main/store.js#L119) |  | Merges a settings patch and saves. |
+| [`norm`](desktop/src/main/store.js#L122) |  | Path normalization for comparisons (lower-case on Windows). |
 
 #### [`main/sync.js`](desktop/src/main/sync.js)
 
 | Name | | What it does |
 |---|---|---|
-| [`sha256`](desktop/src/main/sync.js#L15) |  | Hex SHA-256 (device tokens are stored hashed). |
-| [`deviceIdFor`](desktop/src/main/sync.js#L17) |  | Non-secret id a phone derives from its token: first 32 hex of sha256(sha256(token)). */ |
-| [`verifyProof`](desktop/src/main/sync.js#L18) |  | HMAC-SHA256 of `pulse-verify:<nonce>` keyed by the stored sha256(token): the answer only the real hub can give. |
-| [`addressKind`](desktop/src/main/sync.js#L20) |  | 'tailscale' for 100.64.0.0/10 (Tailscale's CGNAT range), 'lan' for private ranges, else 'other'. */ |
-| [`SyncServer`](desktop/src/main/sync.js#L28) | class | The Wi-Fi sync hub: HTTP server, mDNS advertisement, pairing, file transfer and metadata merge. |
-| [`name`](desktop/src/main/sync.js#L37) |  | "Pulse on <hostname>" — the name phones see. |
-| [`addresses`](desktop/src/main/sync.js#L38) |  | This computer's LAN IPv4 addresses (shown in Settings). |
-| [`reachable`](desktop/src/main/sync.js#L42) |  | Every address a phone could reach this computer on, labelled (Tailscale/VPN addresses work away from home). */ |
-| [`status`](desktop/src/main/sync.js#L45) |  | Running state, port, addresses, active pairing code, paired devices, devices syncing right now. |
-| [`changed`](desktop/src/main/sync.js#L53) |  | Emits status to the UI. |
-| [`start`](desktop/src/main/sync.js#L55) |  | Listens on the first free port from 47800 and publishes `_pulse._tcp` over mDNS. |
-| [`_listen`](desktop/src/main/sync.js#L70) |  | Binds the HTTP server on 0.0.0.0. |
-| [`stop`](desktop/src/main/sync.js#L77) |  | Unpublishes mDNS and closes the server. |
-| [`startPairing`](desktop/src/main/sync.js#L84) |  | New random 6-digit code, valid 5 minutes, 8 attempts. |
-| [`forget`](desktop/src/main/sync.js#L89) |  | Removes a paired device (its token stops working). |
-| [`send`](desktop/src/main/sync.js#L95) |  | ── HTTP ───────────────────────────────────────────────── |
-| [`fail`](desktop/src/main/sync.js#L100) |  | JSON error response (or drops the socket mid-stream). |
-| [`json`](desktop/src/main/sync.js#L101) |  | Reads a JSON request body with a size limit. |
-| [`device`](desktop/src/main/sync.js#L106) |  | Authenticates `Authorization: Bearer <token>` against stored token hashes. |
-| [`handle`](desktop/src/main/sync.js#L113) |  | Router: hello and pair are public; manifest, file, art and merge need a paired device. |
-| [`verify`](desktop/src/main/sync.js#L150) |  | Proves this is the computer a phone paired with, without the phone revealing its token first. The phone sends a non-secret device id (derived from its token) and a random nonce; only the real hub, which stores sha256(token), can answer with HMAC(sha256(token), nonce). Lets a phone try any address (Tailscale, a new IP) safely, with no new pairing code. |
-| [`pair`](desktop/src/main/sync.js#L158) |  | Checks the code and issues a 256-bit token (only its hash is kept). |
-| [`keyOf`](desktop/src/main/sync.js#L174) |  | ── Library as seen by the other device ───────────────── |
-| [`byKey`](desktop/src/main/sync.js#L182) |  | Map of sync key → track for every song whose file exists. |
-| [`wireTrack`](desktop/src/main/sync.js#L187) |  | A track in the shared wire format (meta + likes + lyrics + stamps). |
-| [`wirePlaylists`](desktop/src/main/sync.js#L195) |  | Playlists (track ids → sync keys) plus tombstones. |
-| [`manifest`](desktop/src/main/sync.js#L201) |  | Everything the phone needs to diff libraries. |
-| [`sendFile`](desktop/src/main/sync.js#L206) |  | Streams a song or its art to the phone. |
-| [`receiveFile`](desktop/src/main/sync.js#L215) |  | Streams an upload to a temp file, registers the track, then moves it into the music folder. |
-| [`receiveArt`](desktop/src/main/sync.js#L238) |  | Saves uploaded cover art for a known song. |
-| [`merge`](desktop/src/main/sync.js#L249) |  | The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */ |
-| [`remoteDownload`](desktop/src/main/sync.js#L272) |  | ── Remote downloads: the iPhone can't run yt-dlp, so it asks this computer to ── |
-| [`remoteJobs`](desktop/src/main/sync.js#L278) |  | GET /api/jobs: the computer's download queue (newest 50) in a compact form for phones. |
-| [`remoteSearch`](desktop/src/main/sync.js#L286) |  | POST /api/search: runs a YouTube/SoundCloud search with this computer's yt-dlp and returns the hits. |
-| [`applyPlaylists`](desktop/src/main/sync.js#L296) |  | Writes merged playlists back (creates, renames, reorders, deletes). |
-| [`unique`](desktop/src/main/sync.js#L315) |  | Non-clobbering file name. |
+| [`sniffImage`](desktop/src/main/sync.js#L15) |  | Image type from the first bytes (JPEG, PNG, WebP), or null. |
+| [`sha256`](desktop/src/main/sync.js#L16) |  | Hex SHA-256 (device tokens are stored hashed). |
+| [`deviceIdFor`](desktop/src/main/sync.js#L18) |  | Non-secret id a phone derives from its token: first 32 hex of sha256(sha256(token)). */ |
+| [`verifyProof`](desktop/src/main/sync.js#L19) |  | HMAC-SHA256 of `pulse-verify:<nonce>` keyed by the stored sha256(token): the answer only the real hub can give. |
+| [`addressKind`](desktop/src/main/sync.js#L21) |  | 'tailscale' for 100.64.0.0/10 (Tailscale's CGNAT range), 'lan' for private ranges, else 'other'. */ |
+| [`SyncServer`](desktop/src/main/sync.js#L29) | class | The Wi-Fi sync hub: HTTP server, mDNS advertisement, pairing, file transfer and metadata merge. |
+| [`name`](desktop/src/main/sync.js#L38) |  | "Pulse on <hostname>" — the name phones see. |
+| [`addresses`](desktop/src/main/sync.js#L39) |  | This computer's LAN IPv4 addresses (shown in Settings). |
+| [`reachable`](desktop/src/main/sync.js#L43) |  | Every address a phone could reach this computer on, labelled (Tailscale/VPN addresses work away from home). */ |
+| [`status`](desktop/src/main/sync.js#L46) |  | Running state, port, addresses, active pairing code, paired devices, devices syncing right now. |
+| [`changed`](desktop/src/main/sync.js#L54) |  | Emits status to the UI. |
+| [`start`](desktop/src/main/sync.js#L56) |  | Listens on the first free port from 47800 and publishes `_pulse._tcp` over mDNS. |
+| [`_listen`](desktop/src/main/sync.js#L71) |  | Binds the HTTP server on 0.0.0.0. |
+| [`stop`](desktop/src/main/sync.js#L78) |  | Unpublishes mDNS and closes the server. |
+| [`startPairing`](desktop/src/main/sync.js#L85) |  | New random 6-digit code, valid 5 minutes, 8 attempts. |
+| [`forget`](desktop/src/main/sync.js#L90) |  | Removes a paired device (its token stops working). |
+| [`send`](desktop/src/main/sync.js#L96) |  | ── HTTP ───────────────────────────────────────────────── |
+| [`fail`](desktop/src/main/sync.js#L101) |  | JSON error response (or drops the socket mid-stream). |
+| [`json`](desktop/src/main/sync.js#L102) |  | Reads a JSON request body with a size limit. |
+| [`device`](desktop/src/main/sync.js#L107) |  | Authenticates `Authorization: Bearer <token>` against stored token hashes. |
+| [`handle`](desktop/src/main/sync.js#L114) |  | Router: hello and pair are public; manifest, file, art and merge need a paired device. |
+| [`verify`](desktop/src/main/sync.js#L151) |  | Proves this is the computer a phone paired with, without the phone revealing its token first. The phone sends a non-secret device id (derived from its token) and a random nonce; only the real hub, which stores sha256(token), can answer with HMAC(sha256(token), nonce). Lets a phone try any address (Tailscale, a new IP) safely, with no new pairing code. |
+| [`pair`](desktop/src/main/sync.js#L159) |  | Checks the code and issues a 256-bit token (only its hash is kept). |
+| [`keyOf`](desktop/src/main/sync.js#L175) |  | ── Library as seen by the other device ───────────────── |
+| [`byKey`](desktop/src/main/sync.js#L183) |  | Map of sync key → track for every song whose file exists. |
+| [`wireTrack`](desktop/src/main/sync.js#L188) |  | A track in the shared wire format (meta + likes + lyrics + stamps). |
+| [`wirePlaylists`](desktop/src/main/sync.js#L196) |  | Playlists (track ids → sync keys) plus tombstones. |
+| [`manifest`](desktop/src/main/sync.js#L202) |  | Everything the phone needs to diff libraries. |
+| [`sendFile`](desktop/src/main/sync.js#L207) |  | Streams a song or its art to the phone. |
+| [`receiveFile`](desktop/src/main/sync.js#L216) |  | Streams an upload to a temp file, registers the track, then moves it into the music folder. |
+| [`receiveArt`](desktop/src/main/sync.js#L240) |  | A phone sends cover art: for a song it just uploaded, or a cover it changed (X-Pulse-Art-At = when). */ |
+| [`merge`](desktop/src/main/sync.js#L259) |  | The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */ |
+| [`remoteDownload`](desktop/src/main/sync.js#L282) |  | ── Remote downloads: the iPhone can't run yt-dlp, so it asks this computer to ── |
+| [`remoteJobs`](desktop/src/main/sync.js#L288) |  | GET /api/jobs: the computer's download queue (newest 50) in a compact form for phones. |
+| [`remoteSearch`](desktop/src/main/sync.js#L296) |  | POST /api/search: runs a YouTube/SoundCloud search with this computer's yt-dlp and returns the hits. |
+| [`applyPlaylists`](desktop/src/main/sync.js#L306) |  | Writes merged playlists back (creates, renames, reorders, deletes). |
+| [`unique`](desktop/src/main/sync.js#L325) |  | Non-clobbering file name. |
 
 #### [`main/syncCore.js`](desktop/src/main/syncCore.js)
 
@@ -541,10 +597,24 @@ Every function and class, by file. Click a name to jump to its line.
 | [`isSourceKey`](desktop/src/main/syncCore.js#L24) |  | Is this key a download id ("Youtube_abc") rather than a content hash? |
 | [`idForKey`](desktop/src/main/syncCore.js#L27) |  | Local track id for a song received from the other device. */ |
 | [`mergeMeta`](desktop/src/main/syncCore.js#L30) |  | Newest wins per field group. Returns the merged meta (does not mutate). */ |
-| [`pick`](desktop/src/main/syncCore.js#L31) |  | Picks the side with the newer stamp. |
 | [`hasLyr`](desktop/src/main/syncCore.js#L33) |  | Has synced or plain lyrics? |
 | [`mergePlaylists`](desktop/src/main/syncCore.js#L45) |  | Playlists: {id, name, keys[], updatedAt, deletedAt}. Newest change wins; deletions are kept as tombstones. */ |
 | [`stamp`](desktop/src/main/syncCore.js#L46) |  | A playlist's last change: max(updatedAt, deletedAt). |
+
+#### [`main/updater.js`](desktop/src/main/updater.js)
+
+| Name | | What it does |
+|---|---|---|
+| [`compareVersions`](desktop/src/main/updater.js#L20) |  | 1 if a > b, -1 if a < b, 0 if equal ("1.10.0" > "1.9.2"; a pre-release is older than its release). */ |
+| [`parse`](desktop/src/main/updater.js#L21) |  | Splits a version into numbers and a pre-release tag. |
+| [`installKind`](desktop/src/main/updater.js#L33) |  | How this copy of Pulse can be updated: { kind: 'auto' \| 'manual', asset } where asset is a key in latest.json. env/paths are injectable for tests. |
+| [`Updater`](desktop/src/main/updater.js#L49) | class | Checks latest.json, downloads and verifies the right file for this install, installs it and restarts Pulse. |
+| [`check`](desktop/src/main/updater.js#L59) |  | Fetches latest.json; returns the state (status 'available' when a newer version exists). */ |
+| [`schedule`](desktop/src/main/updater.js#L81) |  | Checks now and then every `hours`. */ |
+| [`download`](desktop/src/main/updater.js#L89) |  | Downloads a release file to `dest`, reporting progress, and checks its size and SHA-256. */ |
+| [`install`](desktop/src/main/updater.js#L109) |  | Downloads, verifies and installs the update, then quits Pulse (the new version starts on its own). */ |
+| [`apply`](desktop/src/main/updater.js#L127) |  | Installs the verified file for this kind of install, then quits so the new version can start. |
+| [`run`](desktop/src/main/updater.js#L162) |  | Runs a command and resolves when it exits successfully. |
 
 ### Desktop · renderer (UI)
 
@@ -553,8 +623,8 @@ Every function and class, by file. Click a name to jump to its line.
 | Name | | What it does |
 |---|---|---|
 | [`App`](desktop/src/renderer/app.js#L8) |  | Root component: titlebar, sidebar, current view, player bar and every overlay (now playing, queue, EQ, menus, palette, dialogs, drop zone, toasts). |
-| [`typing`](desktop/src/renderer/app.js#L60) |  | ── Keyboard ────────────────────────────────────────────────── |
-| [`external`](desktop/src/renderer/app.js#L111) |  | True for drags coming from outside the app (files, links) as opposed to internal song drags. |
+| [`typing`](desktop/src/renderer/app.js#L67) |  | ── Keyboard ────────────────────────────────────────────────── |
+| [`external`](desktop/src/renderer/app.js#L118) |  | True for drags coming from outside the app (files, links) as opposed to internal song drags. |
 
 #### [`renderer/core.js`](desktop/src/renderer/core.js)
 
@@ -568,7 +638,6 @@ Every function and class, by file. Click a name to jump to its line.
 | [`setLibrary`](desktop/src/renderer/core.js#L60) |  | ── Library ─────────────────────────────────────────────────── |
 | [`tracks`](desktop/src/renderer/core.js#L72) |  | All tracks in the library (as sent by the main process). |
 | [`playlist`](desktop/src/renderer/core.js#L73) |  | Looks up a playlist by id. |
-| [`matches`](desktop/src/renderer/core.js#L82) |  | Case-insensitive filter match on title, artist and album. |
 | [`viewTracks`](desktop/src/renderer/core.js#L85) |  | The songs shown by the current view, in order. */ |
 | [`onTrackMaybeChanged`](desktop/src/renderer/core.js#L103) |  | Player listener: when the current song changes, loads its lyrics, recolours the accent and pushes state to mini/overlay. |
 | [`loadLyrics`](desktop/src/renderer/core.js#L110) |  | Fetches a song's lyrics from the main process and parses the LRC into `A.lyrics`. |
@@ -590,16 +659,18 @@ Every function and class, by file. Click a name to jump to its line.
 | [`addToPlaylist`](desktop/src/renderer/core.js#L216) |  | Adds songs to a playlist and toasts how many were new. |
 | [`removeTracks`](desktop/src/renderer/core.js#L221) |  | Confirms, then removes songs (downloads go to the trash; imports are only unlinked). |
 | [`toggleLike`](desktop/src/renderer/core.js#L231) |  | Flips a song's liked state. |
-| [`editTrack`](desktop/src/renderer/core.js#L232) |  | Opens the edit dialog (title, artist, album, lyrics) and saves changes; pasted text with timestamps is stored as synced lyrics. |
-| [`trackMenu`](desktop/src/renderer/core.js#L248) |  | Context-menu items for one or more songs. */ |
-| [`saveSettings`](desktop/src/renderer/core.js#L281) |  | Debounced (400 ms) settings write, merging patches made in quick succession. |
-| [`saveQueue`](desktop/src/renderer/core.js#L286) |  | Persists the queue, position, shuffle and repeat so the next launch resumes there. |
+| [`changeArt`](desktop/src/renderer/core.js#L233) |  | Cover art picker: online matches (Apple Music, Deezer) or your own image. */ |
+| [`findMissingArt`](desktop/src/renderer/core.js#L247) |  | Starts the background "find missing artwork" job. |
+| [`editTrack`](desktop/src/renderer/core.js#L249) |  | Opens the edit dialog (title, artist, album, lyrics) and saves changes; pasted text with timestamps is stored as synced lyrics. |
+| [`trackMenu`](desktop/src/renderer/core.js#L265) |  | Context-menu items for one or more songs. */ |
+| [`saveSettings`](desktop/src/renderer/core.js#L300) |  | Debounced (400 ms) settings write, merging patches made in quick succession. |
+| [`saveQueue`](desktop/src/renderer/core.js#L305) |  | Persists the queue, position, shuffle and repeat so the next launch resumes there. |
 
 #### [`renderer/icons.js`](desktop/src/renderer/icons.js)
 
 | Name | | What it does |
 |---|---|---|
-| [`Icon`](desktop/src/renderer/icons.js#L54) |  | Renders a Material-style SVG icon by name from the path table above it. |
+| [`Icon`](desktop/src/renderer/icons.js#L55) |  | Renders a Material-style SVG icon by name from the path table above it. |
 
 #### [`renderer/lrc.js`](desktop/src/renderer/lrc.js)
 
@@ -659,16 +730,14 @@ Every function and class, by file. Click a name to jump to its line.
 | [`setSleep`](desktop/src/renderer/player.js#L172) |  | Sleep timer: minutes, "end of song", or off. |
 | [`fadeOutAndPause`](desktop/src/renderer/player.js#L178) |  | Fades the preamp to silence over ~4 s, pauses, then restores the EQ gain. |
 | [`setupMediaSession`](desktop/src/renderer/player.js#L186) |  | ── OS integration: media keys, Windows media flyout, macOS Now Playing, Linux MPRIS ── |
-| [`set`](desktop/src/renderer/player.js#L188) |  | Registers one Media Session action handler, ignoring unsupported ones. |
 | [`updateMetadata`](desktop/src/renderer/player.js#L195) |  | Publishes title/artist/art to the OS media overlay; art is converted to a blob: URL because the OS rejects custom schemes. |
-| [`set`](desktop/src/renderer/player.js#L198) |  | Sets OS media metadata, but only if this song is still current (art loads asynchronously). |
 | [`positionState`](desktop/src/renderer/player.js#L207) |  | Updates the OS media overlay's progress bar (at most once a second). |
 
 #### [`renderer/ui.js`](desktop/src/renderer/ui.js)
 
 | Name | | What it does |
 |---|---|---|
-| [`artUrl`](desktop/src/renderer/ui.js#L12) |  | art/${encodeURIComponent(t.id)}` : null); |
+| [`artUrl`](desktop/src/renderer/ui.js#L12) |  | art/${encodeURIComponent(t.id)}?v=${t.artAt \|\| 0}` : null); |
 | [`Art`](desktop/src/renderer/ui.js#L13) |  | Cover art square with a note-icon fallback. |
 | [`plural`](desktop/src/renderer/ui.js#L15) |  | "1 song" / "2 songs". |
 | [`totalTime`](desktop/src/renderer/ui.js#L16) |  | Total duration of a list as "X h Y min". |
@@ -695,22 +764,25 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Row`](desktop/src/renderer/ui.js#L315) |  | A settings row (title, explanation, controls). |
 | [`Toggle`](desktop/src/renderer/ui.js#L316) |  | A settings switch bound to one boolean setting. |
 | [`update`](desktop/src/renderer/ui.js#L317) |  | Forces a download-engine update and shows the resulting version. |
-| [`SyncSection`](desktop/src/renderer/ui.js#L345) |  | ── Phone sync (Settings) ───────────────────────────────── |
-| [`ago`](desktop/src/renderer/ui.js#L349) |  | "synced 12 min ago" formatting for paired phones. |
-| [`PlayerBar`](desktop/src/renderer/ui.js#L368) |  | ── Player bar ──────────────────────────────────────────────── |
-| [`EqPopover`](desktop/src/renderer/ui.js#L406) |  | ── EQ / speed / sleep popover ──────────────────────────────── |
-| [`set`](desktop/src/renderer/ui.js#L408) |  | Applies an EQ change to the player and saves it. |
-| [`NowPlaying`](desktop/src/renderer/ui.js#L433) |  | ── Full-screen player with lyrics + visualizer ─────────────── |
-| [`draw`](desktop/src/renderer/ui.js#L448) |  | Visualizer frame: reads the analyser's spectrum and draws 96 rounded bars on a log-ish frequency spread. |
-| [`QueuePanel`](desktop/src/renderer/ui.js#L511) |  | ── Queue drawer ────────────────────────────────────────────── |
-| [`ContextMenu`](desktop/src/renderer/ui.js#L523) |  | ── Context menu ────────────────────────────────────────────── |
-| [`Dialog`](desktop/src/renderer/ui.js#L537) |  | ── Dialogs ─────────────────────────────────────────────────── |
-| [`done`](desktop/src/renderer/ui.js#L539) |  | Closes the dialog and resolves its promise. |
-| [`key`](desktop/src/renderer/ui.js#L544) |  | Escape closes the dialog. |
-| [`f`](desktop/src/renderer/ui.js#L551) |  | Binds one form field of the edit dialog. |
-| [`Palette`](desktop/src/renderer/ui.js#L563) |  | ── Command palette (Ctrl+K) ────────────────────────────────── |
-| [`run`](desktop/src/renderer/ui.js#L588) |  | Runs the highlighted palette item and closes the palette. |
-| [`Toasts`](desktop/src/renderer/ui.js#L600) |  | Renders the toast stack. |
+| [`updateLabel`](desktop/src/renderer/ui.js#L348) |  | ── Updates ─────────────────────────────────────────────────── |
+| [`startUpdate`](desktop/src/renderer/ui.js#L349) |  | "Update & restart" (installs) or "Download" (opens the release page) depending on how Pulse was installed. |
+| [`UpdateRow`](desktop/src/renderer/ui.js#L355) |  | Settings row: current version, update status, Check now / Update. |
+| [`UpdateCard`](desktop/src/renderer/ui.js#L367) |  | A card above the player bar when a new version is out: what's new, and one click to install. */ |
+| [`SyncSection`](desktop/src/renderer/ui.js#L386) |  | ── Phone sync (Settings) ───────────────────────────────── |
+| [`ago`](desktop/src/renderer/ui.js#L390) |  | "synced 12 min ago" formatting for paired phones. |
+| [`PlayerBar`](desktop/src/renderer/ui.js#L409) |  | ── Player bar ──────────────────────────────────────────────── |
+| [`EqPopover`](desktop/src/renderer/ui.js#L447) |  | ── EQ / speed / sleep popover ──────────────────────────────── |
+| [`NowPlaying`](desktop/src/renderer/ui.js#L474) |  | ── Full-screen player with lyrics + visualizer ─────────────── |
+| [`draw`](desktop/src/renderer/ui.js#L489) |  | Visualizer frame: reads the analyser's spectrum and draws 96 rounded bars on a log-ish frequency spread. |
+| [`QueuePanel`](desktop/src/renderer/ui.js#L552) |  | ── Queue drawer ────────────────────────────────────────────── |
+| [`ContextMenu`](desktop/src/renderer/ui.js#L564) |  | ── Context menu ────────────────────────────────────────────── |
+| [`Dialog`](desktop/src/renderer/ui.js#L578) |  | ── Dialogs ─────────────────────────────────────────────────── |
+| [`done`](desktop/src/renderer/ui.js#L580) |  | Closes the dialog and resolves its promise. |
+| [`key`](desktop/src/renderer/ui.js#L585) |  | Escape closes the dialog. |
+| [`f`](desktop/src/renderer/ui.js#L592) |  | Binds one form field of the edit dialog. |
+| [`Palette`](desktop/src/renderer/ui.js#L612) |  | ── Command palette (Ctrl+K) ────────────────────────────────── |
+| [`run`](desktop/src/renderer/ui.js#L639) |  | Runs the highlighted palette item and closes the palette. |
+| [`Toasts`](desktop/src/renderer/ui.js#L651) |  | Renders the toast stack. |
 
 ### Android
 
@@ -720,9 +792,11 @@ Every function and class, by file. Click a name to jump to its line.
 |---|---|---|
 | [`MainActivity`](android/app/src/main/java/dev/pulse/player/MainActivity.kt#L33) | class | Single activity: edge-to-edge Compose UI, share-intent handling, auto-sync on launch. |
 | [`onCreate`](android/app/src/main/java/dev/pulse/player/MainActivity.kt#L36) |  | Requests permissions, handles a shared link, enqueues a Wi-Fi-only sync if paired, sets content. |
-| [`onNewIntent`](android/app/src/main/java/dev/pulse/player/MainActivity.kt#L52) |  | Handles links shared while the app is already open. |
-| [`handleShare`](android/app/src/main/java/dev/pulse/player/MainActivity.kt#L57) |  | ACTION_SEND text → download. |
-| [`Root`](android/app/src/main/java/dev/pulse/player/MainActivity.kt#L66) |  | Top-level layout: library/search/playlist/sync screens, mini player, full-screen player, add-link sheet, back handling. |
+| [`onStart`](android/app/src/main/java/dev/pulse/player/MainActivity.kt#L54) |  | Every time Pulse comes to the front: quiet rescan of Music/Pulse (+ .lrc files) and an update check. |
+| [`onRequestPermissionsResult`](android/app/src/main/java/dev/pulse/player/MainActivity.kt#L61) |  | Scans right after audio access is granted. |
+| [`onNewIntent`](android/app/src/main/java/dev/pulse/player/MainActivity.kt#L66) |  | Handles links shared while the app is already open. |
+| [`handleShare`](android/app/src/main/java/dev/pulse/player/MainActivity.kt#L71) |  | ACTION_SEND text → download. |
+| [`Root`](android/app/src/main/java/dev/pulse/player/MainActivity.kt#L80) |  | Top-level layout: library/search/playlist/sync screens, mini player, full-screen player, add-link sheet, back handling. |
 
 #### [`PulseApp.kt`](android/app/src/main/java/dev/pulse/player/PulseApp.kt)
 
@@ -735,12 +809,12 @@ Every function and class, by file. Click a name to jump to its line.
 
 | Name | | What it does |
 |---|---|---|
-| [`LyricsState`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L7) | class | NOT_FETCHED / FOUND / NOT_FOUND. |
-| [`Origin`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L13) | class | DOWNLOADED / IMPORTED / SYNCED (decides whether delete removes the file). |
-| [`Track`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L23) | class | Room entity for a song. |
-| [`Playlist`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L48) | class | Room entity for a playlist (ids newline-separated, tombstone via deletedAt). |
-| [`withIds`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L57) |  | Copy with a new song list and a fresh `updatedAt`. |
-| [`new`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L60) |  | New playlist with a time-based id. |
+| [`LyricsState`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L8) | class | NOT_FETCHED / FOUND / NOT_FOUND. |
+| [`Origin`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L14) | class | DOWNLOADED / IMPORTED / SYNCED (decides whether delete removes the file). |
+| [`Track`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L24) | class | Room entity for a song. |
+| [`Playlist`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L51) | class | Room entity for a playlist (ids newline-separated, tombstone via deletedAt). |
+| [`withIds`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L60) |  | Copy with a new song list and a fresh `updatedAt`. |
+| [`new`](android/app/src/main/java/dev/pulse/player/data/Track.kt#L63) |  | New playlist with a time-based id. |
 
 #### [`data/TrackDao.kt`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt)
 
@@ -760,19 +834,22 @@ Every function and class, by file. Click a name to jump to its line.
 | [`setLyrics`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L48) |  | Saves lyrics and state, with a change stamp (0 for "not found"). |
 | [`setLiked`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L51) |  | Sets liked with a change stamp. |
 | [`countPlay`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L54) |  | Increments the play count. |
-| [`setSyncKey`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L57) |  | Caches a track's sync key. |
-| [`applySynced`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L60) |  | Writes merged likes/plays/lyrics from a sync. |
-| [`observePlaylists`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L64) |  | Live playlists (Flow). |
-| [`observePlaylist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L67) |  | One playlist (Flow). |
-| [`playlist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L70) |  | One playlist. |
-| [`allPlaylistsIncludingDeleted`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L73) |  | Playlists and tombstones (for sync). |
-| [`upsertPlaylist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L76) |  | Insert or replace a playlist. |
-| [`delete`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L79) |  | Deletes a track row. |
-| [`deleteIds`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L82) |  | Deletes track rows by id. |
-| [`AppDatabase`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L86) | class | Room database (v3) with its migrations. |
-| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L92) |  | v1→v2: rebuilds `tracks` adding uri/origin. |
-| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L99) |  | v2→v3: rebuilds `tracks` adding likes/plays/sync fields; creates `playlists`. |
-| [`build`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L104) |  | Opens the database with migrations. |
+| [`setArt`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L57) |  | Sets a song's cover file and its artAt stamp. |
+| [`withoutArt`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L60) |  | Songs with no cover yet. |
+| [`setSyncKey`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L63) |  | Caches a track's sync key. |
+| [`applySynced`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L66) |  | Writes merged likes/plays/lyrics from a sync. |
+| [`observePlaylists`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L70) |  | Live playlists (Flow). |
+| [`observePlaylist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L73) |  | One playlist (Flow). |
+| [`playlist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L76) |  | One playlist. |
+| [`allPlaylistsIncludingDeleted`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L79) |  | Playlists and tombstones (for sync). |
+| [`upsertPlaylist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L82) |  | Insert or replace a playlist. |
+| [`delete`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L85) |  | Deletes a track row. |
+| [`deleteIds`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L88) |  | Deletes track rows by id. |
+| [`AppDatabase`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L92) | class | Room database (v3) with its migrations. |
+| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L98) |  | v1→v2: rebuilds `tracks` adding uri/origin. |
+| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L105) |  | v2→v3: rebuilds `tracks` adding likes/plays/sync fields; creates `playlists`. |
+| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L112) |  | v2→v3: rebuilds `tracks` adding likes/plays/sync fields; creates `playlists`. |
+| [`build`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L117) |  | Opens the database with migrations. |
 
 #### [`download/DownloadWorker.kt`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt)
 
@@ -812,7 +889,6 @@ Every function and class, by file. Click a name to jump to its line.
 | [`HttpError`](android/app/src/main/java/dev/pulse/player/download/Http.kt#L11) | class | Non-2xx with its status code. |
 | [`get`](android/app/src/main/java/dev/pulse/player/download/Http.kt#L17) |  | Returns the body, or null on 404. Retries network errors, 429 and 5xx with backoff (mobile networks drop requests a lot, especially in long batches). |
 | [`once`](android/app/src/main/java/dev/pulse/player/download/Http.kt#L33) |  | One GET attempt. |
-| [`enc`](android/app/src/main/java/dev/pulse/player/download/Http.kt#L49) |  | URL-encodes a value. |
 
 #### [`download/LinkResolver.kt`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt)
 
@@ -860,24 +936,39 @@ Every function and class, by file. Click a name to jump to its line.
 | [`isYoutubeBlock`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L105) |  | True when the failure looks like YouTube blocking an outdated/unauthenticated client. */ |
 | [`friendlyError`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L112) |  | yt-dlp error → plain message. |
 
+#### [`library/Covers.kt`](android/app/src/main/java/dev/pulse/player/library/Covers.kt)
+
+| Name | | What it does |
+|---|---|---|
+| [`Covers`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L24) | class | Cover art: find it online (Apple Music, Deezer via [Lookup]), pick an image, or fill in every missing one. Each change gets a new file name (no stale image caches) and an artAt stamp, so sync passes the newest cover on. |
+| [`Summary`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L26) | class | Result of "find missing artwork": found, not online, failed. |
+| [`search`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L28) |  | Cover candidates for one song (see Lookup.findArtwork). |
+| [`apply`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L41) |  | Downloads a cover from a search result (https only, ≤ 15 MB). */ |
+| [`fromUri`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L44) |  | Uses an image the user picked. */ |
+| [`findMissing`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L51) |  | Gives every song without a cover the best match found online (2 at a time). */ |
+| [`sniff`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L71) |  | Image type from the first bytes (JPEG, PNG, WebP), or null. |
+| [`safe`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L77) |  | A song id made safe for a file name. |
+| [`download`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L79) |  | Downloads an image over https (15 MB cap). |
+
 #### [`library/Importer.kt`](android/app/src/main/java/dev/pulse/player/library/Importer.kt)
 
 | Name | | What it does |
 |---|---|---|
 | [`Importer`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L30) | class | Bulk import + folder rescan. Imported files are linked, not copied, so nothing is duplicated: - picked files / folders: via the system picker (persisted access, survives reboots) - Music/Pulse: anything copied there (from a PC or file manager) is found by Rescan Runs on the app scope so leaving the screen doesn't stop a big import. |
-| [`Candidate`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L41) | class | A file to import (uri, name, optional .lrc, optional MediaStore meta). |
-| [`importDocuments`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L46) |  | Imports picked files (persisting access; preferring MediaStore URIs to avoid the per-app grant limit). |
-| [`importFolder`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L56) |  | Imports a picked folder tree and remembers it for rescans. |
-| [`rescan`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L62) |  | Re-reads Music/Pulse and every imported folder, adds new songs, removes ones that were deleted. */ |
-| [`migrateLegacy`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L81) |  | v1 stored downloads in private storage; move them to Music/Pulse so they're visible. */ |
-| [`launch`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L93) |  | Runs an import job on the app scope, one at a time, with status. |
-| [`report`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L102) |  | Imported/skipped summary message. |
-| [`add`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L110) |  | Adds candidates not already in the library. Returns how many were added. */ |
-| [`readTrack`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L127) |  | Tags, duration and embedded art via MediaMetadataRetriever; sidecar .lrc; file-name fallback. |
-| [`preferMediaUri`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L159) |  | Use the MediaStore URI when we can: no per-file grant needed (the system caps those). */ |
-| [`displayName`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L164) |  | File name of a content URI. |
-| [`isTree`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L170) |  | Is a persisted permission a folder tree? |
-| [`walkTree`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L173) |  | Fast recursive folder walk with DocumentsContract (DocumentFile is ~10x slower on big folders). */ |
+| [`autoScan`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L44) |  | On every app start: quietly pick up songs copied into Music/Pulse and lyrics from .lrc files (at most once a minute). */ |
+| [`Candidate`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L50) | class | A file to import (uri, name, optional .lrc, optional MediaStore meta). |
+| [`importDocuments`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L55) |  | Imports picked files (persisting access; preferring MediaStore URIs to avoid the per-app grant limit). |
+| [`importFolder`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L65) |  | Imports a picked folder tree and remembers it for rescans. |
+| [`rescan`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L71) |  | Re-reads Music/Pulse and every imported folder, adds new songs, removes ones that were deleted. */ |
+| [`migrateLegacy`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L92) |  | v1 stored downloads in private storage; move them to Music/Pulse so they're visible. */ |
+| [`launch`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L104) |  | Runs an import job on the app scope, one at a time, with status. |
+| [`report`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L113) |  | Imported/skipped summary message. |
+| [`add`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L121) |  | Adds candidates not already in the library. Returns how many were added. */ |
+| [`readTrack`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L138) |  | Tags, duration and embedded art via MediaMetadataRetriever; sidecar .lrc; file-name fallback. |
+| [`preferMediaUri`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L170) |  | Use the MediaStore URI when we can: no per-file grant needed (the system caps those). */ |
+| [`displayName`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L175) |  | File name of a content URI. |
+| [`isTree`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L181) |  | Is a persisted permission a folder tree? |
+| [`walkTree`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L184) |  | Fast recursive folder walk with DocumentsContract (DocumentFile is ~10x slower on big folders). */ |
 
 #### [`library/LocalNames.kt`](android/app/src/main/java/dev/pulse/player/library/LocalNames.kt)
 
@@ -894,6 +985,22 @@ Every function and class, by file. Click a name to jump to its line.
 | [`dedupeKey`](android/app/src/main/java/dev/pulse/player/library/LocalNames.kt#L46) |  | Stable key so the same file found via different routes isn't added twice. */ |
 | [`localId`](android/app/src/main/java/dev/pulse/player/library/LocalNames.kt#L51) |  | Stable id from a dedupe key (SHA-1). |
 
+#### [`library/LrcFiles.kt`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt)
+
+| Name | | What it does |
+|---|---|---|
+| [`LrcFiles`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L19) | class | Lyrics as .lrc files next to the songs in Music/Pulse, so they survive a reinstall and other players see them. Android only lets apps put audio in Music/ through MediaStore, so this uses a one-time folder grant (the system "Use this folder" screen); with it Pulse can write and read .lrc files there. |
+| [`grant`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L31) |  | Saves the folder the user picked. Returns false if it isn't a Music/Pulse folder. */ |
+| [`forget`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L38) |  | Stops writing .lrc files and gives the folder grant back. |
+| [`initialUri`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L44) |  | Where the system picker should open: Music/Pulse on the phone's main storage. */ |
+| [`listing`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L47) |  | .lrc files in the folder: base name (lowercase) → document id. */ |
+| [`baseName`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L59) |  | The song's file name without extension (what its .lrc is called). */ |
+| [`inPulseFolder`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L66) |  | Whether a song lives in Music/Pulse (only those get .lrc files). |
+| [`text`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L69) |  | The lyrics to write: synced if there are any, else plain. |
+| [`write`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L72) |  | Writes (or replaces) one song's .lrc. */ |
+| [`Result`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L85) | class | What a .lrc pass did: lyrics read from files, files written. |
+| [`sync`](android/app/src/main/java/dev/pulse/player/library/LrcFiles.kt#L91) |  | Both directions: songs without lyrics pick them up from their .lrc; songs with lyrics but no .lrc get one. Runs after every rescan (so on each app start) and after syncs and lyric batches. |
+
 #### [`library/MusicStore.kt`](android/app/src/main/java/dev/pulse/player/library/MusicStore.kt)
 
 | Name | | What it does |
@@ -909,16 +1016,30 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Presence`](android/app/src/main/java/dev/pulse/player/library/MusicStore.kt#L113) | class | OK / MISSING / UNKNOWN (unknown never deletes anything). |
 | [`presence`](android/app/src/main/java/dev/pulse/player/library/MusicStore.kt#L115) |  | Checks whether a URI still opens. |
 
+#### [`lyrics/Lookup.kt`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt)
+
+| Name | | What it does |
+|---|---|---|
+| [`Lookup`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L17) | class | Finding the real song behind a title. Downloads often come from channels that aren't the artist ("Lofi Beats Channel", "XYZ VEVO"), and titles carry noise ("(Official Video)", "[Lyrics]", "\| 4K"). [plan] turns a title + artist into an ordered list of searches; lyrics and artwork both use it. Same rules and test cases as the desktop and iPhone apps (desktop/test/fixtures/lookup-cases.json). Plain JVM: `get` is injectable for tests. |
+| [`Plan`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L18) | class | Ordered searches: (title, artist) pairs, then titles on their own. |
+| [`Cover`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L19) | class | A cover candidate: big image, thumbnail, title, artist, album, source. |
+| [`dashIndex`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L29) |  | Index of the first " - " (or en/em dash) outside (…)/[…], or -1. */ |
+| [`cleanTitle`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L43) |  | Title without video noise, features or promo tails. |
+| [`cleanArtist`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L44) |  | Artist without channel suffixes; empty when unknown. |
+| [`plan`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L46) |  | The ordered searches for a song (same rules as desktop lookupPlan). |
+| [`add`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L49) |  | Adds a (title, artist) search to the plan unless it's already there. |
+| [`norm`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L61) |  | Lower-case, accent-free, punctuation-free text for comparing titles. |
+| [`sameTitle`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L63) |  | Loose title match: same words, or one contains the other. |
+| [`findLyrics`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L79) |  | Lyrics following the plan. Network failures throw, so nothing is marked "not found" by mistake. */ |
+| [`findArtwork`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt#L103) |  | Up to [limit] cover candidates (Apple Music, then Deezer), best first, one per album. */ |
+
 #### [`lyrics/LrcLib.kt`](android/app/src/main/java/dev/pulse/player/lyrics/LrcLib.kt)
 
 | Name | | What it does |
 |---|---|---|
-| [`LrcLib`](android/app/src/main/java/dev/pulse/player/lyrics/LrcLib.kt#L9) | class | Client for https://lrclib.net — free, open, no API key, has time-synced lyrics. */ |
-| [`Result`](android/app/src/main/java/dev/pulse/player/lyrics/LrcLib.kt#L10) | class | Synced, plain and instrumental flags from LRCLIB. |
-| [`find`](android/app/src/main/java/dev/pulse/player/lyrics/LrcLib.kt#L14) |  | Exact lookup, then search. |
-| [`exact`](android/app/src/main/java/dev/pulse/player/lyrics/LrcLib.kt#L17) |  | `/api/get` with title, artist and duration. |
-| [`search`](android/app/src/main/java/dev/pulse/player/lyrics/LrcLib.kt#L25) |  | `/api/search`, preferring synced results within 8 s of the song length. |
-| [`parse`](android/app/src/main/java/dev/pulse/player/lyrics/LrcLib.kt#L39) |  | JSON record → Result. |
+| [`LrcLib`](android/app/src/main/java/dev/pulse/player/lyrics/LrcLib.kt#L4) | class | Lyrics from https://lrclib.net (free, open, no API key, time-synced). The search itself lives in [Lookup]. */ |
+| [`Result`](android/app/src/main/java/dev/pulse/player/lyrics/LrcLib.kt#L5) | class | Synced, plain and instrumental flags from LRCLIB. |
+| [`find`](android/app/src/main/java/dev/pulse/player/lyrics/LrcLib.kt#L8) |  | Exact match, then "Artist - Title" from the title, then title only with a matching length. */ |
 
 #### [`lyrics/LrcParser.kt`](android/app/src/main/java/dev/pulse/player/lyrics/LrcParser.kt)
 
@@ -946,7 +1067,7 @@ Every function and class, by file. Click a name to jump to its line.
 | [`LyricsWorker`](android/app/src/main/java/dev/pulse/player/lyrics/LyricsWorker.kt#L27) | class | Batch lyrics as a background job: keeps running with the screen off or the app closed, waits for a connection, and retries anything that failed. |
 | [`enqueue`](android/app/src/main/java/dev/pulse/player/lyrics/LyricsWorker.kt#L41) |  | [all] = also retry songs previously marked "no lyrics found". */ |
 | [`doWork`](android/app/src/main/java/dev/pulse/player/lyrics/LyricsWorker.kt#L51) |  | Runs the batch in the foreground; retries the job while songs failed on the network. |
-| [`info`](android/app/src/main/java/dev/pulse/player/lyrics/LyricsWorker.kt#L71) |  | Foreground notification with progress. |
+| [`info`](android/app/src/main/java/dev/pulse/player/lyrics/LyricsWorker.kt#L72) |  | Foreground notification with progress. |
 
 #### [`playback/PlaybackService.kt`](android/app/src/main/java/dev/pulse/player/playback/PlaybackService.kt)
 
@@ -980,21 +1101,21 @@ Every function and class, by file. Click a name to jump to its line.
 
 | Name | | What it does |
 |---|---|---|
-| [`AndroidSyncLocal`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L20) | class | The phone's library, as the sync engine sees it. */ |
-| [`uriOf`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L26) |  | Playable URI of a track. |
-| [`info`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L29) |  | (size, extension) without reading the file. */ |
-| [`keyOf`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L38) |  | Cached key, download id, or content hash read through a FileChannel. |
-| [`wire`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L55) |  | Track → WireTrack. |
-| [`tracks`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L61) |  | Every readable song with its key (hashes once, caches), deduped. |
-| [`playlists`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L74) |  | Playlists and tombstones as keys. |
-| [`openAudio`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L80) |  | Input stream + length for an upload. |
-| [`art`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L87) |  | Cover bytes + MIME (PNG sniffed from the header). |
-| [`tempFile`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L93) |  | Temp file in cache/sync. |
-| [`saveIncoming`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L96) |  | Publishes a received song to Music/Pulse and inserts it (origin SYNCED). |
-| [`keyOf`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L116) |  | Sync key of a library song (after tracks() ran). */ |
-| [`attachArt`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L118) |  | Saves cover art uploaded by another phone onto the matching song. |
-| [`applyMeta`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L125) |  | Writes merged likes/lyrics. |
-| [`applyPlaylists`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L132) |  | Writes merged playlists (keys → local ids). |
+| [`AndroidSyncLocal`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L21) | class | The phone's library, as the sync engine sees it. */ |
+| [`uriOf`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L27) |  | Playable URI of a track. |
+| [`info`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L30) |  | (size, extension) without reading the file. */ |
+| [`keyOf`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L39) |  | Cached key, download id, or content hash read through a FileChannel. |
+| [`wire`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L56) |  | Track → WireTrack. |
+| [`tracks`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L62) |  | Every readable song with its key (hashes once, caches), deduped. |
+| [`playlists`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L75) |  | Playlists and tombstones as keys. |
+| [`openAudio`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L81) |  | Input stream + length for an upload. |
+| [`art`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L88) |  | Cover bytes + MIME (PNG sniffed from the header). |
+| [`tempFile`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L94) |  | Temp file in cache/sync. |
+| [`saveIncoming`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L97) |  | Publishes a received song to Music/Pulse and inserts it (origin SYNCED). |
+| [`keyOf`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L118) |  | Sync key of a library song (after tracks() ran). */ |
+| [`attachArt`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L120) |  | Saves cover art uploaded by another phone onto the matching song. |
+| [`applyMeta`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L127) |  | Writes merged likes/lyrics. |
+| [`applyPlaylists`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L134) |  | Writes merged playlists (keys → local ids). |
 
 #### [`sync/Computers.kt`](android/app/src/main/java/dev/pulse/player/sync/Computers.kt)
 
@@ -1069,7 +1190,6 @@ Every function and class, by file. Click a name to jump to its line.
 | [`SyncError`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L13) | class | HTTP failure with its status code. |
 | [`SyncApi`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L16) | class | HTTP client for the desktop sync hub (plain JVM: runs in unit tests against the real hub). */ |
 | [`url`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L17) |  | ${if (host.contains(':')) "[$host]" else host}:$port/api/$path") |
-| [`enc`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L18) |  | URL-encodes a path segment. |
 | [`open`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L20) |  | Opens a request with timeouts and the bearer token. |
 | [`check`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L26) |  | Throws SyncError for non-2xx (with the hub's message). |
 | [`json`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L33) |  | Reads a JSON response. |
@@ -1083,8 +1203,8 @@ Every function and class, by file. Click a name to jump to its line.
 | [`download`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L66) |  | Streams a song to a file. |
 | [`downloadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L71) |  | Streams cover art to a file (false if none). |
 | [`upload`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L77) |  | Streams a song up with its metadata in the X-Pulse-Meta header (fixed-length, no buffering). |
-| [`uploadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L88) |  | Uploads cover art. |
-| [`merge`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L95) |  | Sends this phone's likes/lyrics/playlists; the hub keeps the newest of each and returns the result. */ |
+| [`uploadArt`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L89) |  | artAt: when this cover was chosen (the other side keeps whichever is newest). */ |
+| [`merge`](android/app/src/main/java/dev/pulse/player/sync/SyncApi.kt#L97) |  | Sends this phone's likes/lyrics/playlists; the hub keeps the newest of each and returns the result. */ |
 
 #### [`sync/SyncConnect.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncConnect.kt)
 
@@ -1106,7 +1226,7 @@ Every function and class, by file. Click a name to jump to its line.
 | [`saveIncoming`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L15) |  | Adds a received song (audio + optional art) to the library. */ |
 | [`applyMeta`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L16) |  | SyncLocal: write merged likes/lyrics. |
 | [`applyPlaylists`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L17) |  | SyncLocal: write merged playlists. |
-| [`attachArt`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L19) |  | Attaches cover art to a song that's already here (art uploaded by the other phone). */ |
+| [`attachArt`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L19) |  | Sets the cover of a song that is already here (a newer cover from the other side); artAt is when it was chosen. */ |
 | [`SyncProgress`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L22) | class | Phase text + counts. |
 | [`SyncResult`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L23) | class | Received/sent/playlists/failed. |
 | [`summary`](android/app/src/main/java/dev/pulse/player/sync/SyncEngine.kt#L24) |  | Human summary of a sync. |
@@ -1130,18 +1250,17 @@ Every function and class, by file. Click a name to jump to its line.
 | Name | | What it does |
 |---|---|---|
 | [`WireTrack`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L7) | class | One song as the two apps describe it to each other. */ |
-| [`toJson`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L13) |  | WireTrack → JSON. |
-| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L21) |  | JSON → WireTrack. |
-| [`WirePlaylist`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L31) | class | Playlist in the wire format. |
-| [`toJson`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L34) |  | WirePlaylist → JSON. |
-| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L39) |  | JSON → WirePlaylist. |
-| [`Endpoint`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L49) | class | One way to reach the computer. kind: lan, tailscale, other (reported by the computer) or null; manual if typed in. */ |
-| [`toJson`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L52) |  | WirePlaylist → JSON. |
-| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L54) |  | JSON → Manifest. |
-| [`parse`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L56) |  | "100.1.2.3", "pc.tailnet.ts.net:47800", "http://10.0.0.2:47800/" → Endpoint, or null if it isn't an address. */ |
-| [`Manifest`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L66) | class | Computer name, tracks, playlists. |
-| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L68) |  | JSON → Manifest. |
-| [`str`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L77) |  | Nullable string read (JSON null → null, not "null"). |
+| [`toJson`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L15) |  | WireTrack → JSON. |
+| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L23) |  | JSON → WireTrack. |
+| [`WirePlaylist`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L33) | class | Playlist in the wire format. |
+| [`toJson`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L36) |  | WirePlaylist → JSON. |
+| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L41) |  | JSON → WirePlaylist. |
+| [`Endpoint`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L51) | class | One way to reach the computer. kind: lan, tailscale, other (reported by the computer) or null; manual if typed in. */ |
+| [`toJson`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L54) |  | WirePlaylist → JSON. |
+| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L56) |  | JSON → Manifest. |
+| [`parse`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L58) |  | "100.1.2.3", "pc.tailnet.ts.net:47800", "http://10.0.0.2:47800/" → Endpoint, or null if it isn't an address. */ |
+| [`Manifest`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L68) | class | Computer name, tracks, playlists. |
+| [`from`](android/app/src/main/java/dev/pulse/player/sync/SyncProtocol.kt#L70) |  | JSON → Manifest. |
 
 #### [`sync/SyncRules.kt`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt)
 
@@ -1165,11 +1284,11 @@ Every function and class, by file. Click a name to jump to its line.
 | [`SyncWorker`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L23) | class | Runs one sync in the background (keeps going with the screen off). */ |
 | [`enqueue`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L32) |  | wifiOnly: automatic syncs wait for Wi-Fi; a tap on "Sync now" goes straight away. */ only: sync just this computer (slot id); otherwise all of them. */ |
 | [`doWork`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L40) |  | Syncs every paired computer (or one): round 1 visits each, round 2 passes later computers' changes back to earlier ones; saves a summary. |
-| [`One`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L77) | class | Result of syncing one computer: ok (with counts) or failed (with a message). |
-| [`syncOne`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L80) |  | Finds the computer on any of its addresses and runs one sync with it. */ |
-| [`fail1`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L107) |  | Records a computer's failure on its slot. |
-| [`notify`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L112) |  | Updates the foreground notification. |
-| [`info`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L116) |  | Foreground notification with progress. |
+| [`One`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L78) | class | Result of syncing one computer: ok (with counts) or failed (with a message). |
+| [`syncOne`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L81) |  | Finds the computer on any of its addresses and runs one sync with it. */ |
+| [`fail1`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L108) |  | Records a computer's failure on its slot. |
+| [`notify`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L113) |  | Updates the foreground notification. |
+| [`info`](android/app/src/main/java/dev/pulse/player/sync/SyncWorker.kt#L117) |  | Foreground notification with progress. |
 
 #### [`ui/Components.kt`](android/app/src/main/java/dev/pulse/player/ui/Components.kt)
 
@@ -1178,50 +1297,66 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Artwork`](android/app/src/main/java/dev/pulse/player/ui/Components.kt#L25) |  | Cover art with a gradient + note fallback (Coil). |
 | [`formatTime`](android/app/src/main/java/dev/pulse/player/ui/Components.kt#L45) |  | m:ss / h:mm:ss. |
 
+#### [`ui/CoverDialog.kt`](android/app/src/main/java/dev/pulse/player/ui/CoverDialog.kt)
+
+| Name | | What it does |
+|---|---|---|
+| [`CoverDialog`](android/app/src/main/java/dev/pulse/player/ui/CoverDialog.kt#L30) |  | Cover art picker: covers found online (Apple Music, Deezer), or an image from the phone. */ |
+
 #### [`ui/LibraryScreen.kt`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt)
 
 | Name | | What it does |
 |---|---|---|
 | [`LibraryScreen`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L38) |  | Library list: header menu, filter, tabs (songs / liked / playlists), downloads, songs. |
 | [`withAudioAccess`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L64) |  | Requests READ_MEDIA_AUDIO (or storage on older Android) before an import, then continues either way. |
-| [`SectionLabel`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L225) |  | Small upper-case section heading. |
-| [`TrackRow`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L231) |  | One song row with like/lyrics badges and its menu (like, add to playlist, move, remove, lyrics, delete). |
-| [`DownloadRow`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L300) |  | One download with status, progress and cancel/dismiss. |
-| [`EmptyState`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L335) |  | Empty library / no-match message. |
-| [`StorageInfoDialog`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L357) |  | "Where are my songs?" explanation with a rescan button. |
+| [`SectionLabel`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L245) |  | Small upper-case section heading. |
+| [`TrackRow`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L251) |  | One song row with like/lyrics badges and its menu (like, add to playlist, move, remove, lyrics, delete). |
+| [`DownloadRow`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L322) |  | One download with status, progress and cancel/dismiss. |
+| [`EmptyState`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L357) |  | Empty library / no-match message. |
+| [`StorageInfoDialog`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L379) |  | "Where are my songs?" explanation with a rescan button. |
+| [`UpdateCard`](android/app/src/main/java/dev/pulse/player/ui/LibraryScreen.kt#L405) |  | A new version is out: what's new, and one tap to download and install it. */ |
 
 #### [`ui/LibraryViewModel.kt`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt)
 
 | Name | | What it does |
 |---|---|---|
-| [`SearchUi`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L36) | class | Online search screen state. |
-| [`DownloadUi`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L45) | class | A download as shown in the list (from WorkManager progress/output). |
-| [`LibraryViewModel`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L54) | class | State and actions for the library, search, downloads, lyrics, import, playlists and likes. |
-| [`searchOnline`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L103) |  | Runs a YouTube/SoundCloud search (cancels the previous one). |
-| [`setSearchQuery`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L125) |  | Updates the query text. |
-| [`download`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L127) |  | Queues a search hit for download. |
-| [`observeTrack`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L133) |  | Flow of one track (for the player screen). |
-| [`Tab`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L136) | class | ── Liked songs + playlists ── |
-| [`playlistTracks`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L142) |  | Flow of a playlist and its tracks in order. |
-| [`toggleLike`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L148) |  | Flips liked and stamps `likedAt`. |
-| [`createPlaylist`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L150) |  | Creates a playlist (optionally with songs, optionally opening it). |
-| [`addToPlaylist`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L156) |  | Adds songs not already present. |
-| [`removeFromPlaylist`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L162) |  | Removes one song from a playlist. |
-| [`movePlaylistItem`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L166) |  | Moves a song up/down within a playlist. |
-| [`renamePlaylist`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L171) |  | Renames a playlist. |
-| [`deletePlaylist`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L176) |  | Kept as a tombstone so the deletion reaches your computer on the next sync. */ |
-| [`submit`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L184) |  | Accepts raw pasted/shared text; pulls the first URL out of it. */ |
-| [`play`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L192) |  | Plays a list from an index. |
-| [`shuffleAll`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L193) |  | Shuffles the whole library. |
-| [`fetchLyrics`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L198) |  | Looks up one song's lyrics now and reports the outcome. |
-| [`fetchAllLyrics`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L215) |  | Runs as a background job; progress + result come back through WorkManager. */ |
-| [`delete`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L253) |  | Downloads are deleted from Music/Pulse; imported songs are only removed from the library. */ |
-| [`importFiles`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L265) |  | Imports picked documents. |
-| [`importFolder`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L266) |  | Imports a picked folder tree. |
-| [`rescan`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L267) |  | Rescans Music/Pulse and imported folders. |
-| [`cancelDownload`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L276) |  | Cancels a download job. |
-| [`clearFailed`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L277) |  | Clears finished/failed jobs. |
-| [`updateEngine`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L280) |  | Sites change constantly; updating yt-dlp in-app fixes most "download failed" errors. */ |
+| [`SearchUi`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L39) | class | Online search screen state. |
+| [`DownloadUi`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L48) | class | A download as shown in the list (from WorkManager progress/output). |
+| [`LibraryViewModel`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L57) | class | State and actions for the library, search, downloads, lyrics, import, playlists and likes. |
+| [`checkForUpdate`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L70) |  | Checks latest.json (quietly every 12 h, or now from the menu). |
+| [`installUpdate`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L71) |  | Asks for the "install apps" permission if needed, then downloads and installs the update. |
+| [`grantLrc`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L78) |  | Saves the picked Music/Pulse folder for .lrc files and writes/reads them right away. |
+| [`stopLrc`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L87) |  | Stops writing .lrc files. |
+| [`openCover`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L96) |  | Opens the cover picker for a song and searches online. |
+| [`closeCover`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L102) |  | Closes the cover picker. |
+| [`applyCover`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L103) |  | Downloads the chosen online cover and saves it. |
+| [`pickCover`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L110) |  | Saves an image picked from the phone as the cover. |
+| [`findMissingCovers`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L118) |  | Finds covers for every song without one, with progress in the header. |
+| [`searchOnline`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L167) |  | Runs a YouTube/SoundCloud search (cancels the previous one). |
+| [`setSearchQuery`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L189) |  | Updates the query text. |
+| [`download`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L191) |  | Queues a search hit for download. |
+| [`observeTrack`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L197) |  | Flow of one track (for the player screen). |
+| [`Tab`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L200) | class | ── Liked songs + playlists ── |
+| [`playlistTracks`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L206) |  | Flow of a playlist and its tracks in order. |
+| [`toggleLike`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L212) |  | Flips liked and stamps `likedAt`. |
+| [`createPlaylist`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L214) |  | Creates a playlist (optionally with songs, optionally opening it). |
+| [`addToPlaylist`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L220) |  | Adds songs not already present. |
+| [`removeFromPlaylist`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L226) |  | Removes one song from a playlist. |
+| [`movePlaylistItem`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L230) |  | Moves a song up/down within a playlist. |
+| [`renamePlaylist`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L235) |  | Renames a playlist. |
+| [`deletePlaylist`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L240) |  | Kept as a tombstone so the deletion reaches your computer on the next sync. */ |
+| [`submit`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L248) |  | Accepts raw pasted/shared text; pulls the first URL out of it. */ |
+| [`play`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L256) |  | Plays a list from an index. |
+| [`shuffleAll`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L257) |  | Shuffles the whole library. |
+| [`fetchLyrics`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L262) |  | Looks up one song's lyrics now and reports the outcome. |
+| [`fetchAllLyrics`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L280) |  | Runs as a background job; progress + result come back through WorkManager. */ |
+| [`delete`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L318) |  | Downloads are deleted from Music/Pulse; imported songs are only removed from the library. */ |
+| [`importFiles`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L330) |  | Imports picked documents. |
+| [`importFolder`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L331) |  | Imports a picked folder tree. |
+| [`rescan`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L332) |  | Rescans Music/Pulse and imported folders. |
+| [`cancelDownload`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L341) |  | Cancels a download job. |
+| [`clearFailed`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L342) |  | Clears finished/failed jobs. |
+| [`updateEngine`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L345) |  | Sites change constantly; updating yt-dlp in-app fixes most "download failed" errors. */ |
 
 #### [`ui/NowPlaying.kt`](android/app/src/main/java/dev/pulse/player/ui/NowPlaying.kt)
 
@@ -1308,6 +1443,37 @@ Every function and class, by file. Click a name to jump to its line.
 |---|---|---|
 | [`PulseTheme`](android/app/src/main/java/dev/pulse/player/ui/theme/Theme.kt#L44) |  | Dark Material 3 colour scheme and type scale. |
 
+#### [`update/Updater.kt`](android/app/src/main/java/dev/pulse/player/update/Updater.kt)
+
+| Name | | What it does |
+|---|---|---|
+| [`Updater`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L27) | class | Updates for the Android app: checks latest.json (at most every 12 hours), downloads the APK for this phone, verifies it, and hands it to Android's installer. The library, likes and lyrics stay: it's an in-place update, which needs every release signed with the same key (see the release workflow's signing secrets). |
+| [`State`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L28) | class | Update card state: idle, available, downloading (progress), installing, failed. |
+| [`Idle`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L29) | class | Up to date (or dismissed). |
+| [`Available`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L30) | class | A newer version is out. |
+| [`Downloading`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L31) | class | Downloading the APK. |
+| [`Installing`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L32) | class | Handed to Android's installer. |
+| [`Failed`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L33) | class | Something went wrong (e.g. signed with a different key); says what to do. |
+| [`check`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L39) |  | Checks latest.json; quiet checks happen at most every 12 hours. */ |
+| [`later`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L52) |  | Hides this version's card. |
+| [`canInstall`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L55) |  | Android asks once whether Pulse may install apps; this opens that switch. */ |
+| [`openInstallPermission`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L56) |  | Opens Android's "install unknown apps" switch for Pulse. |
+| [`install`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L61) |  | Downloads, verifies and installs the update (Android shows its own confirmation). */ |
+| [`commit`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L84) |  | Writes the APK into a PackageInstaller session and commits it; a receiver shows Android's confirmation and reports failures. |
+| [`openPage`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L121) |  | Opens the release page in the browser. |
+
+#### [`update/Updates.kt`](android/app/src/main/java/dev/pulse/player/update/Updates.kt)
+
+| Name | | What it does |
+|---|---|---|
+| [`Updates`](android/app/src/main/java/dev/pulse/player/update/Updates.kt#L13) | class | The plain parts of updating (unit-tested on the JVM): reading latest.json, comparing versions, picking the APK for this phone's CPU, and checking a download against the release checksum. |
+| [`Asset`](android/app/src/main/java/dev/pulse/player/update/Updates.kt#L18) | class | A release file: name, URL, size, SHA-256. |
+| [`Release`](android/app/src/main/java/dev/pulse/player/update/Updates.kt#L19) | class | What latest.json says: version, notes, page, and the APK for this phone. |
+| [`compare`](android/app/src/main/java/dev/pulse/player/update/Updates.kt#L22) |  | 1 if a > b, -1 if a < b, 0 if equal ("1.10.0" > "1.9.2"; a pre-release is older than its release). */ |
+| [`parse`](android/app/src/main/java/dev/pulse/player/update/Updates.kt#L23) |  | latest.json → Release, picking the APK for the first ABI this phone supports. |
+| [`parse`](android/app/src/main/java/dev/pulse/player/update/Updates.kt#L33) |  | The release's APK for the first ABI this phone supports (e.g. arm64-v8a), or null. */ |
+| [`saveVerified`](android/app/src/main/java/dev/pulse/player/update/Updates.kt#L43) |  | Copies [input] to [dest] with progress, then checks size and SHA-256. Throws if they don't match. */ |
+
 ### iPhone
 
 #### [`Core/Demo.swift`](ios/Pulse/Core/Demo.swift)
@@ -1360,7 +1526,31 @@ Every function and class, by file. Click a name to jump to its line.
 | [`setSyncKey`](ios/Pulse/Core/Library.swift#L114) |  | MARK: sync helpers (used by IOSSyncLocal) |
 | [`putPlaylist`](ios/Pulse/Core/Library.swift#L115) |  | Inserts or replaces a playlist exactly as given (used when applying a sync). |
 | [`uniqueFileName`](ios/Pulse/Core/Library.swift#L121) |  | A unique, filesystem-safe "Artist - Title.ext" in the Pulse folder. |
-| [`artImage`](ios/Pulse/Core/Library.swift#L133) |  | Loads a song's cover art, cached in memory. |
+| [`writeLrc`](ios/Pulse/Core/Library.swift#L133) |  | MARK: lyrics files Keeps a .lrc next to the song in the Pulse folder (visible in the Files app; read back if the library is ever rebuilt). |
+| [`imageExt`](ios/Pulse/Core/Library.swift#L140) |  | MARK: cover art |
+| [`setArt`](ios/Pulse/Core/Library.swift#L148) |  | Saves image data as a song's cover (new file each time, so nothing shows a stale image) and stamps artAt. |
+| [`artImage`](ios/Pulse/Core/Library.swift#L161) |  | Loads a song's cover art, cached in memory. |
+
+#### [`Core/Lookup.swift`](ios/Pulse/Core/Lookup.swift)
+
+| Name | | What it does |
+|---|---|---|
+| [`Lookup`](ios/Pulse/Core/Lookup.swift#L7) | class | Finding the real song behind a title. Downloads often come from channels that aren't the artist ("Lofi Beats Channel", "XYZ VEVO"), and titles carry noise ("(Official Video)", "[Lyrics]", "\| 4K"). `plan` turns a title + artist into an ordered list of searches; lyrics and artwork both use it. Same rules and test cases as the desktop and Android apps (desktop/test/fixtures/lookup-cases.json). |
+| [`Plan`](ios/Pulse/Core/Lookup.swift#L8) | class | Ordered searches: [title, artist] pairs, then titles on their own. |
+| [`Cover`](ios/Pulse/Core/Lookup.swift#L9) | class | A cover candidate: big image, thumbnail, title, artist, album, source. |
+| [`dashIndex`](ios/Pulse/Core/Lookup.swift#L31) |  | Index of the first " - " (or en/em dash) outside (…)/[…], or nil. |
+| [`cleanTitle`](ios/Pulse/Core/Lookup.swift#L44) |  | Title without video noise, features or promo tails. |
+| [`cleanArtist`](ios/Pulse/Core/Lookup.swift#L45) |  | Artist without channel suffixes; empty when unknown. |
+| [`plan`](ios/Pulse/Core/Lookup.swift#L47) |  | The ordered searches for a song (same rules as desktop lookupPlan). |
+| [`add`](ios/Pulse/Core/Lookup.swift#L50) |  | Adds a [title, artist] search to the plan unless it's already there. |
+| [`norm`](ios/Pulse/Core/Lookup.swift#L64) |  | Lower-case, accent-free, punctuation-free text for comparing titles. |
+| [`sameTitle`](ios/Pulse/Core/Lookup.swift#L68) |  | Loose title match: same words, or one contains the other. |
+| [`Rec`](ios/Pulse/Core/Lookup.swift#L75) | class | MARK: lyrics (LRCLIB) |
+| [`url`](ios/Pulse/Core/Lookup.swift#L80) |  | Builds a URL with query items. |
+| [`findLyrics`](ios/Pulse/Core/Lookup.swift#L86) |  | Lyrics following the plan. Network failures throw, so nothing is marked "not found" by mistake. |
+| [`Itunes`](ios/Pulse/Core/Lookup.swift#L110) | class | MARK: artwork (Apple Music, then Deezer) |
+| [`Deezer`](ios/Pulse/Core/Lookup.swift#L111) | class | Deezer search response. |
+| [`findArtwork`](ios/Pulse/Core/Lookup.swift#L114) |  | Up to `limit` cover candidates, best first, one per album. |
 
 #### [`Core/Lyrics.swift`](ios/Pulse/Core/Lyrics.swift)
 
@@ -1370,15 +1560,13 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Lrc`](ios/Pulse/Core/Lyrics.swift#L6) | class | LRC parsing: same behaviour (and test cases) as the Android and desktop apps. |
 | [`parse`](ios/Pulse/Core/Lyrics.swift#L10) |  | Parses LRC text into timed lines: several stamps per line, 1–3 digit fractions, `[offset:]` tag. |
 | [`activeIndex`](ios/Pulse/Core/Lyrics.swift#L35) |  | Last line whose time ≤ position, or -1 before the first line. |
-| [`LrcLib`](ios/Pulse/Core/Lyrics.swift#L43) | class | LRCLIB client (free, open lyrics database). Network failures throw, so a song is never marked "no lyrics" by mistake. |
-| [`Result`](ios/Pulse/Core/Lyrics.swift#L44) | class | Lyrics found on LRCLIB: synced and/or plain text. |
-| [`Rec`](ios/Pulse/Core/Lyrics.swift#L45) | class | An LRCLIB API record. |
-| [`get`](ios/Pulse/Core/Lyrics.swift#L47) |  | GET with 3 tries and backoff; 404 means "none", other failures throw so a song is never wrongly marked as having no lyrics. |
-| [`find`](ios/Pulse/Core/Lyrics.swift#L65) |  | Exact lookup by title + artist + duration, then a search filtered to ±8 s, preferring synced lyrics. |
-| [`LyricsService`](ios/Pulse/Core/Lyrics.swift#L85) | class | Fetches and stores lyrics; batches run 3 at a time with a retry pass for network failures. |
-| [`Outcome`](ios/Pulse/Core/Lyrics.swift#L86) | class | Result of one lookup: found, not found, or failed (network). |
-| [`fetch`](ios/Pulse/Core/Lyrics.swift#L90) |  | Looks up one song and stores the lyrics with a `lyricsAt` stamp ("not found" is never stamped). |
-| [`fetchMissing`](ios/Pulse/Core/Lyrics.swift#L103) |  | Returns (found, notFound, failed). |
+| [`LrcLib`](ios/Pulse/Core/Lyrics.swift#L44) | class | LRCLIB client (free, open lyrics database). Network failures throw, so a song is never marked "no lyrics" by mistake. Lyrics from LRCLIB (free, open, synced). The search itself is in `Lookup`. |
+| [`Result`](ios/Pulse/Core/Lyrics.swift#L45) | class | Lyrics found on LRCLIB: synced and/or plain text. |
+| [`find`](ios/Pulse/Core/Lyrics.swift#L47) |  | Exact match, then "Artist - Title" from the title, then title only with a matching length. |
+| [`LyricsService`](ios/Pulse/Core/Lyrics.swift#L54) | class | Fetches and stores lyrics; batches run 3 at a time with a retry pass for network failures. |
+| [`Outcome`](ios/Pulse/Core/Lyrics.swift#L55) | class | Result of one lookup: found, not found, or failed (network). |
+| [`fetch`](ios/Pulse/Core/Lyrics.swift#L59) |  | Looks up one song and stores the lyrics with a `lyricsAt` stamp ("not found" is never stamped). |
+| [`fetchMissing`](ios/Pulse/Core/Lyrics.swift#L73) |  | Returns (found, notFound, failed). |
 
 #### [`Core/Models.swift`](ios/Pulse/Core/Models.swift)
 
@@ -1388,8 +1576,8 @@ Every function and class, by file. Click a name to jump to its line.
 | [`LyricsState`](ios/Pulse/Core/Models.swift#L6) | class | Lyrics lookup state: not fetched, found, or not found (same numbers as the other apps). |
 | [`Origin`](ios/Pulse/Core/Models.swift#L8) | class | Where a song came from: imported from Files, or synced from the computer. |
 | [`Track`](ios/Pulse/Core/Models.swift#L15) | class | A song: tags, file name in the Pulse folder, art, lyrics (+ timing offset), like and play counts, with ms stamps used by sync. |
-| [`Playlist`](ios/Pulse/Core/Models.swift#L42) | class | A playlist. A deleted playlist stays as a tombstone (`deletedAt`) so the deletion reaches your computer. |
-| [`new`](ios/Pulse/Core/Models.swift#L50) |  | Creates a playlist with a fresh `pl_` id. |
+| [`Playlist`](ios/Pulse/Core/Models.swift#L44) | class | A playlist. A deleted playlist stays as a tombstone (`deletedAt`) so the deletion reaches your computer. |
+| [`new`](ios/Pulse/Core/Models.swift#L52) |  | Creates a playlist with a fresh `pl_` id. |
 
 #### [`Core/Player.swift`](ios/Pulse/Core/Player.swift)
 
@@ -1419,15 +1607,29 @@ Every function and class, by file. Click a name to jump to its line.
 | [`setupRemoteCommands`](ios/Pulse/Core/Player.swift#L135) |  | MARK: lock screen, Control Center, headphones, CarPlay-style remotes |
 | [`updateNowPlaying`](ios/Pulse/Core/Player.swift#L148) |  | Publishes title, artist, album, art, duration, position and rate to the lock screen / Control Center. |
 
+#### [`Core/Updates.swift`](ios/Pulse/Core/Updates.swift)
+
+| Name | | What it does |
+|---|---|---|
+| [`UpdateChecker`](ios/Pulse/Core/Updates.swift#L7) | class | Checks latest.json (published with every release) for a newer Pulse. A sideloaded iPhone app can't replace itself, so this only tells you, with links to the new .ipa and to Sideloadly. |
+| [`Release`](ios/Pulse/Core/Updates.swift#L10) | class | A newer release: version, notes, .ipa link, page. |
+| [`compare`](ios/Pulse/Core/Updates.swift#L21) |  | 1 if a > b, -1 if a < b, 0 if equal ("1.10.0" > "1.9.2"; a pre-release is older than its release). |
+| [`parse`](ios/Pulse/Core/Updates.swift#L22) |  | Splits a version into numbers and a pre-release tag. |
+| [`parse`](ios/Pulse/Core/Updates.swift#L32) |  | latest.json → Release. |
+| [`Asset`](ios/Pulse/Core/Updates.swift#L33) | class | A release file in latest.json. |
+| [`Latest`](ios/Pulse/Core/Updates.swift#L34) | class | latest.json. |
+| [`check`](ios/Pulse/Core/Updates.swift#L41) |  | Checks at most every 12 hours (or now when `force`). |
+| [`later`](ios/Pulse/Core/Updates.swift#L50) |  | Hides this version's banner. |
+
 #### [`PulseApp.swift`](ios/Pulse/PulseApp.swift)
 
 | Name | | What it does |
 |---|---|---|
 | [`AppModel`](ios/Pulse/PulseApp.swift#L5) | class | Everything the views share. |
-| [`say`](ios/Pulse/PulseApp.swift#L25) |  | Shows a toast at the top for ~2.6 s. |
-| [`delete`](ios/Pulse/PulseApp.swift#L31) |  | Deletes songs: drops them from the play queue, then removes files and playlist entries. |
-| [`foreground`](ios/Pulse/PulseApp.swift#L37) |  | App came to the foreground: pick up dropped files, then sync if it's been a while. |
-| [`PulseApp`](ios/Pulse/PulseApp.swift#L48) | class | App entry: builds the AppModel (or a seeded demo one with `-demo`), imports files opened in Pulse, and runs `foreground()` whenever the app becomes active. |
+| [`say`](ios/Pulse/PulseApp.swift#L28) |  | Shows a toast at the top for ~2.6 s. |
+| [`delete`](ios/Pulse/PulseApp.swift#L34) |  | Deletes songs: drops them from the play queue, then removes files and playlist entries. |
+| [`foreground`](ios/Pulse/PulseApp.swift#L40) |  | App came to the foreground: pick up dropped files, then sync if it's been a while. |
+| [`PulseApp`](ios/Pulse/PulseApp.swift#L52) | class | App entry: builds the AppModel (or a seeded demo one with `-demo`), imports files opened in Pulse, and runs `foreground()` whenever the app becomes active. |
 
 #### [`Sync/Discovery.swift`](ios/Pulse/Sync/Discovery.swift)
 
@@ -1446,7 +1648,6 @@ Every function and class, by file. Click a name to jump to its line.
 |---|---|---|
 | [`Keychain`](ios/Pulse/Sync/Keychain.swift#L5) | class | The pairing token lives in the Keychain (this device only). |
 | [`get`](ios/Pulse/Sync/Keychain.swift#L7) |  | Reads a string from the Keychain. |
-| [`set`](ios/Pulse/Sync/Keychain.swift#L14) |  | Writes (or with nil, deletes) a string in the Keychain, this device only. |
 
 #### [`Sync/PhoneHost.swift`](ios/Pulse/Sync/PhoneHost.swift)
 
@@ -1510,13 +1711,13 @@ Every function and class, by file. Click a name to jump to its line.
 | [`download`](ios/Pulse/Sync/SyncAPI.swift#L77) |  | Streams a song to a temp file (no memory spike for long mixes). |
 | [`downloadArt`](ios/Pulse/Sync/SyncAPI.swift#L83) |  | Fetches a song's cover art (false if there is none). |
 | [`upload`](ios/Pulse/Sync/SyncAPI.swift#L88) |  | PUTs a song file, with its tags in the base64 `X-Pulse-Meta` header. |
-| [`uploadArt`](ios/Pulse/Sync/SyncAPI.swift#L97) |  | PUTs cover art for a song the computer already has. |
-| [`merge`](ios/Pulse/Sync/SyncAPI.swift#L103) |  | Sends this phone's likes/lyrics/playlists; returns the merged result. |
-| [`done`](ios/Pulse/Sync/SyncAPI.swift#L109) |  | Tells a hosting phone the session is over (it shows the result and closes). |
-| [`Queued`](ios/Pulse/Sync/SyncAPI.swift#L116) | class | Remote downloads & search: run by the computer's downloader. |
-| [`requestDownload`](ios/Pulse/Sync/SyncAPI.swift#L117) |  | POST /api/download: asks the computer to download a link. |
-| [`jobs`](ios/Pulse/Sync/SyncAPI.swift#L121) |  | GET /api/jobs: the computer's download queue. |
-| [`search`](ios/Pulse/Sync/SyncAPI.swift#L125) |  | POST /api/search: search YouTube/SoundCloud on the computer. |
+| [`uploadArt`](ios/Pulse/Sync/SyncAPI.swift#L98) |  | artAt: when this cover was chosen (the other side keeps whichever is newest). |
+| [`merge`](ios/Pulse/Sync/SyncAPI.swift#L105) |  | Sends this phone's likes/lyrics/playlists; returns the merged result. |
+| [`done`](ios/Pulse/Sync/SyncAPI.swift#L111) |  | Tells a hosting phone the session is over (it shows the result and closes). |
+| [`Queued`](ios/Pulse/Sync/SyncAPI.swift#L118) | class | Remote downloads & search: run by the computer's downloader. |
+| [`requestDownload`](ios/Pulse/Sync/SyncAPI.swift#L119) |  | POST /api/download: asks the computer to download a link. |
+| [`jobs`](ios/Pulse/Sync/SyncAPI.swift#L123) |  | GET /api/jobs: the computer's download queue. |
+| [`search`](ios/Pulse/Sync/SyncAPI.swift#L127) |  | POST /api/search: search YouTube/SoundCloud on the computer. |
 
 #### [`Sync/SyncEngine.swift`](ios/Pulse/Sync/SyncEngine.swift)
 
@@ -1531,24 +1732,24 @@ Every function and class, by file. Click a name to jump to its line.
 | [`saveIncoming`](ios/Pulse/Sync/SyncEngine.swift#L11) |  | Adds a received song to the library. |
 | [`applyMeta`](ios/Pulse/Sync/SyncEngine.swift#L12) |  | Applies merged likes/lyrics/plays. |
 | [`applyPlaylists`](ios/Pulse/Sync/SyncEngine.swift#L13) |  | Applies merged playlists. |
-| [`attachArt`](ios/Pulse/Sync/SyncEngine.swift#L15) |  | Attaches cover art to a song that's already here (art uploaded by another phone). |
+| [`attachArt`](ios/Pulse/Sync/SyncEngine.swift#L15) |  | Sets the cover of a song that's already here (a newer cover from the other side); artAt is when it was chosen. |
 | [`SyncProgress`](ios/Pulse/Sync/SyncEngine.swift#L18) | class | Current phase and counts, shown in the Computer tab. |
 | [`SyncResult`](ios/Pulse/Sync/SyncEngine.swift#L20) | class | What a sync did, with a one-line summary. |
 | [`SyncEngine`](ios/Pulse/Sync/SyncEngine.swift#L35) | class | One sync, same steps as Android's SyncEngine: compare → receive → send → merge likes, lyrics & playlists. Song deletions never sync, so nothing is ever lost. |
 | [`run`](ios/Pulse/Sync/SyncEngine.swift#L41) |  | receiveOnly: a phone sharing a selection ("send" session): take its songs and playlists, send nothing back, and keep this phone's own likes and play counts. |
-| [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L95) | class | SyncLocal backed by the app's Library. |
-| [`key`](ios/Pulse/Sync/SyncEngine.swift#L100) |  | Sync key per track: its source id for downloads, else a content hash (computed once, off the main thread, then cached). |
-| [`keyed`](ios/Pulse/Sync/SyncEngine.swift#L107) |  | All songs whose files exist, with their keys (duplicates of the same file dropped). |
-| [`track`](ios/Pulse/Sync/SyncEngine.swift#L114) |  | Finds a local song by sync key. |
-| [`tracks`](ios/Pulse/Sync/SyncEngine.swift#L116) |  | Songs with keys, sizes and meta in wire form (hashing is done once and cached). |
-| [`playlists`](ios/Pulse/Sync/SyncEngine.swift#L125) |  | Playlists with song ids mapped to sync keys. |
-| [`audioFile`](ios/Pulse/Sync/SyncEngine.swift#L131) |  | Finds the song file by sync key. |
-| [`art`](ios/Pulse/Sync/SyncEngine.swift#L132) |  | Reads a song's art for upload. |
-| [`tempFile`](ios/Pulse/Sync/SyncEngine.swift#L136) |  | A unique temp path for incoming audio/art. |
-| [`saveIncoming`](ios/Pulse/Sync/SyncEngine.swift#L139) |  | Moves a received song into the Pulse folder and adds it with its likes, lyrics and art (id from `idForKey`). |
-| [`attachArt`](ios/Pulse/Sync/SyncEngine.swift#L156) |  | Attaches art uploaded by another phone. |
-| [`applyMeta`](ios/Pulse/Sync/SyncEngine.swift#L162) |  | Writes the merged likes, lyrics, offsets and play counts back onto local songs. |
-| [`applyPlaylists`](ios/Pulse/Sync/SyncEngine.swift#L172) |  | Writes merged playlists (keys → local ids), keeping tombstones. |
+| [`IOSSyncLocal`](ios/Pulse/Sync/SyncEngine.swift#L111) | class | SyncLocal backed by the app's Library. |
+| [`key`](ios/Pulse/Sync/SyncEngine.swift#L116) |  | Sync key per track: its source id for downloads, else a content hash (computed once, off the main thread, then cached). |
+| [`keyed`](ios/Pulse/Sync/SyncEngine.swift#L123) |  | All songs whose files exist, with their keys (duplicates of the same file dropped). |
+| [`track`](ios/Pulse/Sync/SyncEngine.swift#L130) |  | Finds a local song by sync key. |
+| [`tracks`](ios/Pulse/Sync/SyncEngine.swift#L132) |  | Songs with keys, sizes and meta in wire form (hashing is done once and cached). |
+| [`playlists`](ios/Pulse/Sync/SyncEngine.swift#L141) |  | Playlists with song ids mapped to sync keys. |
+| [`audioFile`](ios/Pulse/Sync/SyncEngine.swift#L147) |  | Finds the song file by sync key. |
+| [`art`](ios/Pulse/Sync/SyncEngine.swift#L148) |  | Reads a song's art for upload. |
+| [`tempFile`](ios/Pulse/Sync/SyncEngine.swift#L152) |  | A unique temp path for incoming audio/art. |
+| [`saveIncoming`](ios/Pulse/Sync/SyncEngine.swift#L155) |  | Moves a received song into the Pulse folder and adds it with its likes, lyrics and art (id from `idForKey`). |
+| [`attachArt`](ios/Pulse/Sync/SyncEngine.swift#L173) |  | Attaches art uploaded by another phone. |
+| [`applyMeta`](ios/Pulse/Sync/SyncEngine.swift#L178) |  | Writes the merged likes, lyrics, offsets and play counts back onto local songs. |
+| [`applyPlaylists`](ios/Pulse/Sync/SyncEngine.swift#L189) |  | Writes merged playlists (keys → local ids), keeping tombstones. |
 
 #### [`Sync/SyncManager.swift`](ios/Pulse/Sync/SyncManager.swift)
 
@@ -1580,7 +1781,6 @@ Every function and class, by file. Click a name to jump to its line.
 | [`syncIfStale`](ios/Pulse/Sync/SyncManager.swift#L220) |  | Syncs unless the last one was under 2 minutes ago. |
 | [`cancelSync`](ios/Pulse/Sync/SyncManager.swift#L224) |  | Stops a running sync (finished songs stay). |
 | [`runSync`](ios/Pulse/Sync/SyncManager.swift#L226) |  | Syncs each computer in turn (round 2 passes later changes back), keeps the screen awake, records each computer's result, and sums up. |
-| [`worker`](ios/Pulse/Sync/SyncManager.swift#L292) |  | MARK: remote downloads & search (run by a computer: the main one if it answers, else any other) The computer that should do a download or search right now. |
 | [`requestDownload`](ios/Pulse/Sync/SyncManager.swift#L298) |  | Sends a link to the first computer that answers and can download (main first), then polls jobs. |
 | [`search`](ios/Pulse/Sync/SyncManager.swift#L306) |  | Searches through the first computer that answers (main first). |
 | [`pollJobs`](ios/Pulse/Sync/SyncManager.swift#L312) |  | Refreshes every reachable computer's download list; a job that newly finished with songs starts a sync with that computer. |
@@ -1600,13 +1800,13 @@ Every function and class, by file. Click a name to jump to its line.
 | [`mergeMeta`](ios/Pulse/Sync/SyncRules.swift#L45) |  | Newest wins per field group; an unstamped "no lyrics" never beats real lyrics. |
 | [`mergePlaylists`](ios/Pulse/Sync/SyncRules.swift#L56) |  | Newest change (edit or deletion) wins; deletions stay as tombstones. |
 | [`WireTrack`](ios/Pulse/Sync/SyncRules.swift#L66) | class | A song as listed in the hub's manifest (same JSON fields as desktop and Android). |
-| [`WireMeta`](ios/Pulse/Sync/SyncRules.swift#L87) | class | The part of a song that merges (likes, lyrics, plays). |
-| [`WirePlaylist`](ios/Pulse/Sync/SyncRules.swift#L116) | class | A playlist on the wire: song keys instead of local ids, plus edit/deletion stamps. |
-| [`RemoteAddress`](ios/Pulse/Sync/SyncRules.swift#L126) | class | An address the computer can be reached on (`kind`: lan, tailscale, other). |
-| [`Manifest`](ios/Pulse/Sync/SyncRules.swift#L127) | class | GET /api/manifest: the computer's songs and playlists. |
-| [`MergeResult`](ios/Pulse/Sync/SyncRules.swift#L128) | class | POST /api/merge reply: merged song meta and playlists. |
-| [`RemoteJob`](ios/Pulse/Sync/SyncRules.swift#L131) | class | A download running on the computer. |
-| [`SearchHit`](ios/Pulse/Sync/SyncRules.swift#L148) | class | A search hit found by the computer (YouTube / SoundCloud). |
+| [`WireMeta`](ios/Pulse/Sync/SyncRules.swift#L89) | class | The part of a song that merges (likes, lyrics, plays). |
+| [`WirePlaylist`](ios/Pulse/Sync/SyncRules.swift#L118) | class | A playlist on the wire: song keys instead of local ids, plus edit/deletion stamps. |
+| [`RemoteAddress`](ios/Pulse/Sync/SyncRules.swift#L128) | class | An address the computer can be reached on (`kind`: lan, tailscale, other). |
+| [`Manifest`](ios/Pulse/Sync/SyncRules.swift#L129) | class | GET /api/manifest: the computer's songs and playlists. |
+| [`MergeResult`](ios/Pulse/Sync/SyncRules.swift#L130) | class | POST /api/merge reply: merged song meta and playlists. |
+| [`RemoteJob`](ios/Pulse/Sync/SyncRules.swift#L133) | class | A download running on the computer. |
+| [`SearchHit`](ios/Pulse/Sync/SyncRules.swift#L150) | class | A search hit found by the computer (YouTube / SoundCloud). |
 
 #### [`Views/ComputerView.swift`](ios/Pulse/Views/ComputerView.swift)
 
@@ -1621,6 +1821,14 @@ Every function and class, by file. Click a name to jump to its line.
 | [`PairSheet`](ios/Pulse/Views/ComputerView.swift#L238) | class | Enter the 6-digit code shown on the computer (and the address, when it wasn't found automatically). |
 | [`pair`](ios/Pulse/Views/ComputerView.swift#L284) |  | Parses the address if typed, then pairs with the code (adds a slot). |
 
+#### [`Views/CoverSheet.swift`](ios/Pulse/Views/CoverSheet.swift)
+
+| Name | | What it does |
+|---|---|---|
+| [`CoverSheet`](ios/Pulse/Views/CoverSheet.swift#L5) | class | Cover art for one song: covers found online (Apple Music, Deezer), or a photo from the library. |
+| [`apply`](ios/Pulse/Views/CoverSheet.swift#L69) |  | Downloads the chosen online cover (https, < 15 MB) and saves it. |
+| [`finish`](ios/Pulse/Views/CoverSheet.swift#L78) |  | Says how it went, refreshes the lock-screen art and closes. |
+
 #### [`Views/LibraryView.swift`](ios/Pulse/Views/LibraryView.swift)
 
 | Name | | What it does |
@@ -1628,25 +1836,26 @@ Every function and class, by file. Click a name to jump to its line.
 | [`LibraryView`](ios/Pulse/Views/LibraryView.swift#L4) | class | Songs / Liked / Playlists with search, sort, Files import and batch lyrics. |
 | [`Section`](ios/Pulse/Views/LibraryView.swift#L6) | class | Library sections. |
 | [`Sort`](ios/Pulse/Views/LibraryView.swift#L7) | class | Sort orders. |
-| [`shuffleRow`](ios/Pulse/Views/LibraryView.swift#L81) |  | Play / Shuffle buttons above a list. |
-| [`fetchLyrics`](ios/Pulse/Views/LibraryView.swift#L105) |  | Fetches lyrics for every song that has none, with progress, then syncs them. |
-| [`SongRow`](ios/Pulse/Views/LibraryView.swift#L117) | class | A song row: art, title, artist, lyrics/like marks, swipe actions and context menu. |
-| [`SongMenu`](ios/Pulse/Views/LibraryView.swift#L159) | class | Context menu: play next, queue, add to playlist, like, lyrics, delete. |
+| [`shuffleRow`](ios/Pulse/Views/LibraryView.swift#L82) |  | Play / Shuffle buttons above a list. |
+| [`fetchLyrics`](ios/Pulse/Views/LibraryView.swift#L106) |  | Fetches lyrics for every song that has none, with progress, then syncs them. |
+| [`SongRow`](ios/Pulse/Views/LibraryView.swift#L118) | class | A song row: art, title, artist, lyrics/like marks, swipe actions and context menu. |
+| [`SongMenu`](ios/Pulse/Views/LibraryView.swift#L160) | class | Context menu: play next, queue, add to playlist, like, lyrics, delete. |
+| [`UpdateBanner`](ios/Pulse/Views/LibraryView.swift#L193) | class | A new Pulse is out. Sideloaded apps can't update themselves, so: download the .ipa and install it with Sideloadly (it keeps your library when the bundle id stays the same). |
 
 #### [`Views/NowPlayingView.swift`](ios/Pulse/Views/NowPlayingView.swift)
 
 | Name | | What it does |
 |---|---|---|
 | [`NowPlayingView`](ios/Pulse/Views/NowPlayingView.swift#L4) | class | Full-screen player over blurred art: scrubber, controls, like, lyrics, queue, AirPlay; pull down to close. |
-| [`background`](ios/Pulse/Views/NowPlayingView.swift#L54) |  | Blurred cover art (or gradient) behind the player. |
-| [`titleRow`](ios/Pulse/Views/NowPlayingView.swift#L81) |  | Title, artist and the like button. |
-| [`footer`](ios/Pulse/Views/NowPlayingView.swift#L118) |  | Lyrics toggle and AirPlay picker. |
-| [`Scrubber`](ios/Pulse/Views/NowPlayingView.swift#L131) | class | Seek bar that grows while dragged and seeks on release; VoiceOver can adjust it in 10 s steps. |
-| [`LyricsPanel`](ios/Pulse/Views/NowPlayingView.swift#L165) | class | Synced lyrics that follow the song; tap a line to jump there. Plain lyrics just scroll. |
-| [`synced`](ios/Pulse/Views/NowPlayingView.swift#L184) |  | The scrolling lyric lines: active line bright, follows the song unless you scrolled in the last 3 s, tap to seek. |
-| [`nudge`](ios/Pulse/Views/NowPlayingView.swift#L219) |  | Moves the lyrics earlier/later by 250 ms (stamped so it syncs). |
-| [`QueueSheet`](ios/Pulse/Views/NowPlayingView.swift#L242) | class | Up next: tap a song to jump to it. |
-| [`AirPlayButton`](ios/Pulse/Views/NowPlayingView.swift#L272) | class | The system AirPlay / Bluetooth route picker. |
+| [`background`](ios/Pulse/Views/NowPlayingView.swift#L57) |  | Blurred cover art (or gradient) behind the player. |
+| [`titleRow`](ios/Pulse/Views/NowPlayingView.swift#L84) |  | Title, artist and the like button. |
+| [`footer`](ios/Pulse/Views/NowPlayingView.swift#L121) |  | Lyrics toggle and AirPlay picker. |
+| [`Scrubber`](ios/Pulse/Views/NowPlayingView.swift#L134) | class | Seek bar that grows while dragged and seeks on release; VoiceOver can adjust it in 10 s steps. |
+| [`LyricsPanel`](ios/Pulse/Views/NowPlayingView.swift#L168) | class | Synced lyrics that follow the song; tap a line to jump there. Plain lyrics just scroll. |
+| [`synced`](ios/Pulse/Views/NowPlayingView.swift#L187) |  | The scrolling lyric lines: active line bright, follows the song unless you scrolled in the last 3 s, tap to seek. |
+| [`nudge`](ios/Pulse/Views/NowPlayingView.swift#L222) |  | Moves the lyrics earlier/later by 250 ms (stamped so it syncs). |
+| [`QueueSheet`](ios/Pulse/Views/NowPlayingView.swift#L245) | class | Up next: tap a song to jump to it. |
+| [`AirPlayButton`](ios/Pulse/Views/NowPlayingView.swift#L275) | class | The system AirPlay / Bluetooth route picker. |
 
 #### [`Views/PlaylistsView.swift`](ios/Pulse/Views/PlaylistsView.swift)
 
@@ -1662,9 +1871,10 @@ Every function and class, by file. Click a name to jump to its line.
 | Name | | What it does |
 |---|---|---|
 | [`RootView`](ios/Pulse/Views/RootView.swift#L3) | class | Tabs (Library, Get music, Computer), toast overlay and the full-screen player. |
-| [`withMiniPlayer`](ios/Pulse/Views/RootView.swift#L26) |  | The mini player sits just above the tab bar, and lists scroll clear of it. |
-| [`MiniPlayer`](ios/Pulse/Views/RootView.swift#L29) | class | The floating bar above the tabs: art, title, play/pause, next, progress; tap to open the full player. |
-| [`MiniProgress`](ios/Pulse/Views/RootView.swift#L64) | class | The thin progress line in the mini player (observes only the clock). |
+| [`withMiniPlayer`](ios/Pulse/Views/RootView.swift#L27) |  | The mini player sits just above the tab bar, and lists scroll clear of it. |
+| [`MiniPlayer`](ios/Pulse/Views/RootView.swift#L30) | class | The floating bar above the tabs: art, title, play/pause, next, progress; tap to open the full player. |
+| [`MiniProgress`](ios/Pulse/Views/RootView.swift#L65) | class | The thin progress line in the mini player (observes only the clock). |
+| [`IdBox`](ios/Pulse/Views/RootView.swift#L77) | class | Lets a plain id drive `.sheet(item:)`. |
 
 #### [`Views/SearchView.swift`](ios/Pulse/Views/SearchView.swift)
 
@@ -1701,4 +1911,4 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Toast`](ios/Pulse/Views/Theme.swift#L49) | class | The capsule message shown at the top. |
 | [`EmptyState`](ios/Pulse/Views/Theme.swift#L59) | class | Icon + title + message for empty lists. |
 
-<sub>949 functions and classes indexed.</sub>
+<sub>1072 functions and classes indexed.</sub>

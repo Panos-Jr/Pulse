@@ -48,6 +48,22 @@ flowchart LR
 | Playback | Media3 ExoPlayer in a MediaSessionService | `<audio>` → Web Audio graph (EQ, analyser) |
 | Sync | Client (discovery, worker) | Hub (server, pairing, merge) |
 
+## Cover art
+
+Every app can find a cover online or take your own image: ⟦D/main/artwork.js:Artwork⟧ (desktop dialog with a grid of matches and "Choose an image file…"), ⟦A/library/Covers.kt:Covers⟧ + ⟦A/ui/CoverDialog.kt:CoverDialog⟧ (Android, system photo picker), ⟦I/Views/CoverSheet.swift:CoverSheet⟧ (iPhone, PhotosPicker; also from a long-press on the playing cover). "Find missing artwork" fills every song without one.
+
+A changed cover gets a new file name (so no view shows a stale image) and an `artAt` stamp. Sync carries it like likes and lyrics: the manifest lists `artAt`; after sending and receiving songs, the engine fetches covers that are newer on the other side and uploads its own newer ones with `X-Pulse-Art-At` (⟦D/main/sync.js:receiveArt⟧ ignores an older one). Hubs and phones from before 1.3 have no `artAt`, which reads as 0.
+
+## Updates
+
+Every release publishes `latest.json` at a fixed link, `https://github.com/Panos-Jr/Pulse/releases/latest/download/latest.json`, written by `scripts/make-latest.js`. It holds the version, the notes from `CHANGELOG.md`, and each file's URL, size and SHA-256. That gives one hard-coded link that always points at the newest release, with no API limits and no commits needed to publish.
+
+| | How it updates |
+|---|---|
+| Desktop (⟦D/main/updater.js:Updater⟧) | Checks at start and every 6 h. Windows installs run the new setup silently (`/S --force-run`, it relaunches Pulse); macOS swaps the app bundle after Pulse quits and reopens it; an AppImage replaces itself and restarts. Portable zips, `.deb` and read-only locations get the download page (⟦D/main/updater.js:installKind⟧). Every download is checked against the release's size and SHA-256 first. |
+| Android (⟦A/update/Updater.kt:Updater⟧) | Checks every 12 h, downloads the APK for the phone's CPU, verifies it (⟦A/update/Updates.kt:saveVerified⟧) and installs it through `PackageInstaller` (Android asks you to confirm). In-place updates keep the library, which needs every release signed with the same key (the `PULSE_KEYSTORE…` secrets). |
+| iPhone (⟦I/Core/Updates.swift:UpdateChecker⟧) | A sideloaded app can't replace itself, so it shows what's new with links to the new `.ipa` and Sideloadly. |
+
 ## Shared rules (two languages, one behaviour)
 
 The apps share no code (the iPhone app adds Swift versions of LRC parsing, sync keys and merge rules, pinned by the same fixtures), but a few rules must behave **identically**. Each is implemented twice and pinned by tests with the same fixtures:
@@ -117,11 +133,22 @@ yt-dlp is a command-line program; Pulse runs it as a subprocess and **never scra
 
 ## Lyrics
 
-- **Source:** [LRCLIB](https://lrclib.net). ⟦D/main/lyrics.js:find⟧ tries an exact match on title, artist and length (`/api/get`), then a search filtered to ±8 s, preferring synced results.
-- **Reliability:** HTTP calls retry network errors, 429 and 5xx with backoff (⟦D/main/lyrics.js:get⟧, ⟦A/download/Http.kt:get⟧). A network failure returns `failed` and **never** marks a song "no lyrics", so it's retried later.
+- **Source:** [LRCLIB](https://lrclib.net), searched by the shared lookup plan (see "Finding the real song" below): ⟦D/main/lookup.js:findLyrics⟧, ⟦A/lyrics/Lookup.kt:findLyrics⟧, ⟦I/Core/Lookup.swift:findLyrics⟧.
+- **Reliability:** HTTP calls retry network errors, 429 and 5xx with backoff (⟦D/main/lookup.js:getJson⟧, ⟦A/download/Http.kt:get⟧). A network failure returns `failed` and **never** marks a song "no lyrics", so it's retried later.
 - **Batches:** 3 requests in flight, then a slower second pass over failures (⟦D/main/lyrics.js:fetchMany⟧, ⟦A/lyrics/LyricsRepository.kt:fetchMissing⟧). On Android the batch is a foreground WorkManager job (⟦A/lyrics/LyricsWorker.kt:doWork⟧) that waits for a connection and survives the screen turning off. Before that change, Android cut background network access and batches silently half-finished.
 - **Display:** LRC is parsed to sorted `{t, text}` lines. The active line is a binary search (⟦D/renderer/lrc.js:activeIndex⟧) at about 60 fps, with a 150–200 ms lead so the highlight lands as the word is sung, plus the per-song offset the user can nudge. Android auto-scroll pauses for 3 s after a manual scroll (⟦A/ui/NowPlaying.kt:SyncedLyrics⟧).
-- **Offline files:** lyrics are stored in the library and, for songs in the Pulse folder, as a `.lrc` next to the audio (⟦D/main/lyrics.js:writeLrc⟧). Importers read sidecar `.lrc` files too.
+- **Offline files:** lyrics are stored in the library and, for songs in the Pulse folder, as a `.lrc` next to the audio (⟦D/main/lyrics.js:writeLrc⟧, ⟦I/Core/Library.swift:writeLrc⟧, and on Android ⟦A/library/LrcFiles.kt:LrcFiles⟧ through a one-time folder grant, since MediaStore only takes audio in Music/). Importers read sidecar `.lrc` files too, so lyrics survive a reinstall.
+
+### Finding the real song (lyrics and covers)
+
+Downloads often come from channels that aren't the artist, with titles full of noise. ⟦D/main/lookup.js:lookupPlan⟧ (⟦A/lyrics/Lookup.kt:plan⟧, ⟦I/Core/Lookup.swift:plan⟧) turns a title and uploader into ordered searches:
+
+1. clean the title: strip "(Official Video)", "[Lyrics]", "feat. …", "| promo", trailing "OST" and similar (⟦D/main/lookup.js:cleanTitle⟧);
+2. if the title reads "Artist - Song" (dash outside brackets), try that artist first;
+3. then the uploader, minus "VEVO", " - Topic", "Official";
+4. finally the title alone, accepted only when the length matches within 5 s (or the title matches exactly when the length is unknown).
+
+All three apps run the same cases from `desktop/test/fixtures/lookup-cases.json`. Covers use the same plan against Apple Music (iTunes Search) and Deezer (⟦D/main/lookup.js:findArtwork⟧): results are scored (exact title, right artist, closest length; remixes, live and instrumental versions last unless the song is one), and one tile is kept per album.
 
 ## Library & storage
 
@@ -215,7 +242,7 @@ sequenceDiagram
 - **State:** ⟦I/PulseApp.swift:AppModel⟧ owns everything; the classes are `@Observable` so SwiftUI redraws only what read a changed property. The playback position is a separate ⟦I/Core/Player.swift:PlaybackClock⟧, so the 10-per-second updates redraw just the progress bars and lyrics.
 - **Library:** ⟦I/Core/Library.swift:Library⟧ keeps songs and playlists in one JSON file (debounced atomic writes), audio in `Documents/Pulse` (visible in the Files app thanks to `UIFileSharingEnabled`), and art in Application Support. Files you drop into that folder are picked up by ⟦I/Core/Importer.swift:scanFolder⟧ when the app comes to the foreground; tags and artwork come from AVFoundation (⟦I/Core/Importer.swift:add⟧), and a same-named `.lrc` becomes lyrics.
 - **Playback:** ⟦I/Core/Player.swift:Player⟧ wraps `AVPlayer` with the background-audio mode, a queue with shuffle and repeat, headphone-unplug pause, interruption handling (calls, Siri), and lock-screen / Control Center controls via `MPRemoteCommandCenter` and ⟦I/Core/Player.swift:updateNowPlaying⟧.
-- **Lyrics:** ⟦I/Core/Lyrics.swift:Lrc⟧ is the same parser as the other apps; ⟦I/Core/Lyrics.swift:LrcLib⟧ uses the same lookup order (exact, then search within ±8 s), and failures throw so a network blip never marks a song as having no lyrics. Batches run three at a time with a retry pass (⟦I/Core/Lyrics.swift:fetchMissing⟧).
+- **Lyrics:** ⟦I/Core/Lyrics.swift:Lrc⟧ is the same parser as the other apps; ⟦I/Core/Lyrics.swift:LrcLib⟧ uses the shared lookup plan, and failures throw so a network blip never marks a song as having no lyrics. Batches run three at a time with a retry pass (⟦I/Core/Lyrics.swift:fetchMissing⟧).
 - **Sync:** ⟦I/Sync/SyncEngine.swift:SyncEngine⟧ is a straight port of the Kotlin engine behind the same `SyncLocal` seam; ⟦I/Sync/SyncEngine.swift:IOSSyncLocal⟧ hashes files off the main thread once and caches the key. ⟦I/Sync/Discovery.swift:Discovery⟧ browses Bonjour with `NWBrowser` and resolves a service to IPv4 by opening a throwaway connection (⟦I/Sync/Discovery.swift:resolve⟧). The token lives in the Keychain (⟦I/Sync/Keychain.swift:Keychain⟧). ⟦I/Sync/SyncManager.swift:pollJobs⟧ watches the computer's downloads and starts a sync when one finishes.
 - **Permissions:** `NSLocalNetworkUsageDescription` + `NSBonjourServices` for discovery, and ATS allows plain HTTP to local addresses for the hub.
 - **Distribution:** CI builds an unsigned `Pulse-iOS.ipa` (`CODE_SIGNING_ALLOWED=NO`, `Payload/Pulse.app` zipped). [Sideloadly](https://sideloadly.io/index.html) signs it with your Apple ID when installing; free accounts need a re-sign every 7 days.
