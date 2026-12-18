@@ -313,6 +313,7 @@ export function InsightsView() {
 /** One settings line: title, optional explanation, and its control on the right. */
 const Row = ({ title, sub, children }) => html`<div class="setrow"><div class="grow"><div style="font-weight:600">${title}</div>${sub && html`<div class="sub">${sub}</div>`}</div>${children}</div>`;
 
+/** The Settings screen: library, phone sync, lyrics, sound, updates, shortcuts. */
 export function SettingsView() {
   const s = A.lib.settings; const [engine, setEngine] = useState(A.info.engine);
   const Toggle = ({ k }) => html`<button class=${`switch ${s[k] ? 'on' : ''}`} onClick=${() => { call('settings:set', { [k]: !s[k] }); if (k === 'accentFromArt') setTimeout(() => import('./core.js').then((m) => player.current && m.applyAccent(player.current)), 100); }} />`;
