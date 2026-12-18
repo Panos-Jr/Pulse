@@ -25,12 +25,12 @@ final class PhoneHostTests: XCTestCase {
     }
 
     /// One merge session: `host` hosts, `guest` runs the normal engine.
-    private func session(_ host: Library, _ guest: Library) async throws -> SyncResult {
+    private func session(_ host: Library, _ guest: Library, confirm: Bool = false) async throws -> SyncResult {
         let h = PhoneHost(local: IOSSyncLocal(library: host), name: "Host", mode: .merge) { _ in }
         let port = try await start(h)
         defer { h.stop() }
         let (token, _) = try await SyncAPI(host: "127.0.0.1", port: port, token: nil).pair(code: h.code, device: "Guest")
-        return try await SyncEngine(api: SyncAPI(host: "127.0.0.1", port: port, token: token), local: IOSSyncLocal(library: guest)).run()
+        return try await SyncEngine(api: SyncAPI(host: "127.0.0.1", port: port, token: token), local: IOSSyncLocal(library: guest)).run(confirmRemovals: confirm)
     }
 
     func testARemovedSongStaysRemovedOnBothSides() async throws {
@@ -47,6 +47,23 @@ final class PhoneHostTests: XCTestCase {
         XCTAssertFalse(b.tracks.contains { $0.title == "B One" })
         XCTAssertEqual(Set(a.removed.map(\.key)), Set(b.removed.map(\.key)))
         XCTAssertEqual(a.removed.count, 2)
+    }
+
+    func testRemovalsFromTheOtherSideWaitForYourChoice() async throws {
+        let a = try await phone("a", songs: [("A One", "Ann", false), ("A Two", "Ann", false)])
+        let b = try await phone("b", songs: [])
+        _ = try await session(a, b)
+        a.remove([a.tracks.first { $0.title == "A Two" }!.id])            // removed on the "computer"
+        let r = try await session(a, b, confirm: true)
+        XCTAssertEqual(r.held.map(\.title), ["A Two"], "the phone asks")
+        XCTAssertTrue(b.tracks.contains { $0.title == "A Two" }, "and keeps it meanwhile")
+        XCTAssertFalse(a.tracks.contains { $0.title == "A Two" }, "without sending it back unasked")
+        try await Task.sleep(nanoseconds: 5_000_000)
+        b.touchAdded([b.tracks.first { $0.title == "A Two" }!.id])        // "Keep & send back"
+        let r2 = try await session(a, b, confirm: true)
+        XCTAssertTrue(r2.held.isEmpty); XCTAssertEqual(r2.sent, 1)
+        XCTAssertTrue(a.tracks.contains { $0.title == "A Two" })
+        XCTAssertFalse(a.removed.contains { $0.key == b.tracks.first { $0.title == "A Two" }!.syncKey })
     }
 
     func testTheSameFileUnderAnotherKeyIsOneSong() async throws {

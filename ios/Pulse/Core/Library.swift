@@ -108,6 +108,12 @@ final class Library {
         }
         changed()
     }
+    /// "Keep" for songs removed elsewhere: they count as added again now, so the next sync sends them back.
+    func touchAdded(_ ids: Set<String>) {
+        let now = nowMs()
+        for i in tracks.indices where ids.contains(tracks[i].id) { tracks[i].addedAt = now }
+        changed()
+    }
     func setRemoved(_ list: [Removal]) { removed = SyncRules.mergeRemoved(list, []); changed() }
     func forgetRemoval(_ key: String) { if removed.contains(where: { $0.key == key }) { removed.removeAll { $0.key == key }; changed() } }
 

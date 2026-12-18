@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
             handleShare(intent)
             // Paired with a computer? Catch up quietly in the background (waits for Wi-Fi)
             val sp = dev.pulse.player.sync.SyncPrefs(this)
-            if (sp.computers.isNotEmpty() && sp.autoSync) dev.pulse.player.sync.SyncWorker.enqueue(this, wifiOnly = true)
+            if (sp.computers.isNotEmpty() && sp.autoSync) dev.pulse.player.sync.SyncWorker.enqueue(this, wifiOnly = !sp.autoSyncOnData)
         }
         setContent { PulseTheme { Root(vm) } }
     }
@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         (application as PulseApp).importer.autoScan()   // new files in Music/Pulse, lyrics from .lrc files
         vm.checkForUpdate()
+        vm.refreshHeld()
     }
 
     @Deprecated("Deprecated in Java")
@@ -127,5 +128,6 @@ private fun Root(vm: LibraryViewModel) {
         if (showAdd) AddLinkSheet(onDismiss = { showAdd = false }, onSubmit = vm::submit)
         CoverDialog(vm)
         DuplicatesDialog(vm)
+        HeldRemovalsDialog(vm)
     }
 }

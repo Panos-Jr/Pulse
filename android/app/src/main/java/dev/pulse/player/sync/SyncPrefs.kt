@@ -37,8 +37,26 @@ class SyncPrefs(ctx: Context) {
     var autoSync: Boolean
         get() = p.getBoolean("auto", true)
         set(v) = p.edit().putBoolean("auto", v).apply()
+    /** Wait for Wi-Fi before syncing automatically (a tap on Sync now always goes straight away). */
+    var autoSyncOnData: Boolean
+        get() = p.getBoolean("autoData", false)
+        set(v) = p.edit().putBoolean("autoData", v).apply()
+
+    /** Songs a computer removed that are still on this phone, waiting for "remove here too" or "keep". */
+    var held: List<HeldRemoval>
+        get() = runCatching { org.json.JSONArray(p.getString("held", "[]")).let { a -> (0 until a.length()).map { HeldRemoval.from(a.getJSONObject(it)) } } }.getOrDefault(emptyList())
+        set(v) = p.edit().putString("held", org.json.JSONArray(v.map { it.toJson() }).toString()).apply()
+
     /** Summary of the last "sync all". */
     var lastResult: String?
         get() = p.getString("lastAll", null)
         set(v) = p.edit().putString("lastAll", v).apply()
+}
+
+/** A song removed on a computer (`from`) that this phone still has. */
+data class HeldRemoval(val key: String, val title: String, val artist: String, val from: String) {
+    fun toJson(): org.json.JSONObject = org.json.JSONObject().put("key", key).put("title", title).put("artist", artist).put("from", from)
+    companion object {
+        fun from(o: org.json.JSONObject) = HeldRemoval(o.optString("key"), o.optString("title"), o.optString("artist"), o.optString("from"))
+    }
 }

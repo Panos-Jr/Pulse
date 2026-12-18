@@ -62,6 +62,10 @@ interface TrackDao {
     @Query("UPDATE tracks SET syncKey = :key WHERE id = :id")
     suspend fun setSyncKey(id: String, key: String)
 
+    /** "Keep" for a song removed elsewhere: it counts as added again now, so the next sync sends it back. */
+    @Query("UPDATE tracks SET addedAt = :at WHERE id IN (:ids)")
+    suspend fun touchAdded(ids: List<String>, at: Long)
+
     @Query("UPDATE tracks SET contentHash = :hash, hashSize = :size WHERE id = :id")
     suspend fun setHash(id: String, hash: String, size: Long)
 

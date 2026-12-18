@@ -26,6 +26,8 @@ struct SyncProgress: Equatable { var phase: String; var done = 0; var total = 0 
 struct SyncResult: Equatable {
     var received: Int, sent: Int, playlists: Int, failed: Int, computer: String
     var addresses: [RemoteAddress] = []
+    /// Songs the other side removed that are still on this phone, waiting for you to say remove or keep (see confirmRemovals).
+    var held: [WireTrack] = []
     var summary: String {
         var s = received == 0 && sent == 0 ? "Everything was already in sync"
             : [received > 0 ? "\(received) song\(received == 1 ? "" : "s") received" : nil, sent > 0 ? "\(sent) sent" : nil].compactMap { $0 }.joined(separator: ", ")
@@ -44,15 +46,25 @@ struct SyncEngine {
 
     /// receiveOnly: a phone sharing a selection ("send" session): take its songs and playlists, send nothing back,
     /// and keep this phone's own likes and play counts.
-    func run(receiveOnly: Bool = false, progress: (SyncProgress) -> Void = { _ in }) async throws -> SyncResult {
+    /// confirmRemovals: songs removed on the other side aren't removed from this phone straight away; they come back in
+    /// `held` (neither removed nor sent back) until you choose. Removals made on this phone always go through.
+    func run(receiveOnly: Bool = false, confirmRemovals: Bool = false, progress: (SyncProgress) -> Void = { _ in }) async throws -> SyncResult {
         progress(SyncProgress(phase: "Comparing libraries"))
         let remote = try await api.manifest()
         // 1. songs removed on either side stay removed (a removal made before a copy was added again doesn't count)
+        var held: [WireTrack] = []
         if !receiveOnly {
             let merged: [Removal] = SyncRules.mergeRemoved(local.removed(), remote.removed ?? [])
             let removals: [Removal] = merged.filter { SyncRules.stillRemoved($0, remote.tracks) }
-            await local.applyRemoved(removals)
+            if confirmRemovals {
+                var before: [String: WireTrack] = [:]
+                for t in await local.tracks() { before[t.key] = t }
+                for r in removals { if let t = before[r.key], (t.addedAt ?? 0) <= r.at { held.append(t) } }
+            }
+            let hk = Set(held.map(\.key))
+            await local.applyRemoved(removals.filter { !hk.contains($0.key) })
         }
+        let heldKeys = Set(held.map(\.key))
         // 2. the same file under different keys (e.g. after a reinstall): one song, using the other side's key
         var mine = await local.tracks()
         var theirByHash: [String: WireTrack] = [:]
@@ -72,7 +84,7 @@ struct SyncEngine {
         let theirHashes = Set(theirByHash.keys)
         /// Whether `t` is missing from a library with these keys and hashes, and wasn't removed.
         func wanted(_ t: WireTrack, keys: Set<String>, hashes: Set<String>) -> Bool {
-            if keys.contains(t.key) || gone.contains(t.key) { return false }
+            if keys.contains(t.key) || gone.contains(t.key) || heldKeys.contains(t.key) { return false }
             if let h = t.hash, hashes.contains(h) { return false }
             return true
         }
@@ -132,11 +144,11 @@ struct SyncEngine {
         }
         progress(SyncProgress(phase: "Merging likes, lyrics & playlists", done: done, total: total))
         let merged = try await api.merge(tracks: await local.tracks().map(\.meta), playlists: local.playlists(), removed: local.removed())
-        if let r = merged.removed { await local.applyRemoved(r) }
+        if let r = merged.removed { await local.applyRemoved(r.filter { !heldKeys.contains($0.key) }) }
         local.applyMeta(merged.tracks)
         local.applyPlaylists(merged.playlists)
         return SyncResult(received: got, sent: sent, playlists: merged.playlists.filter { $0.deletedAt == nil }.count,
-                          failed: failed, computer: remote.name ?? "your computer", addresses: remote.addresses ?? [])
+                          failed: failed, computer: remote.name ?? "your computer", addresses: remote.addresses ?? [], held: held)
     }
 }
 

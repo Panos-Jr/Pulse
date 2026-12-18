@@ -115,6 +115,33 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             messages.tryEmit(if (ok) "Cover art updated" else "That isn't a JPEG, PNG or WebP image")
         }
     }
+    // ── Songs removed on a computer, waiting for a decision ──
+    val held = MutableStateFlow<List<dev.pulse.player.sync.HeldRemoval>>(emptyList())
+    private val syncPrefs by lazy { dev.pulse.player.sync.SyncPrefs(pulse) }
+    fun refreshHeld() { held.value = syncPrefs.held }
+    /** Remove them here too (and remember it, like any removal). */
+    fun removeHeld() {
+        val keys = held.value.mapTo(HashSet()) { it.key }
+        syncPrefs.held = emptyList(); held.value = emptyList()
+        viewModelScope.launch(Dispatchers.IO) {
+            val gone = dao.all().filter { it.syncKey in keys }
+            pulse.removals.remove(gone)
+            messages.tryEmit("Removed ${gone.size} song${if (gone.size == 1) "" else "s"}")
+        }
+    }
+    /** Keep them: they count as added again, and the next sync sends them back to the computer. */
+    fun keepHeld() {
+        val keys = held.value.mapTo(HashSet()) { it.key }
+        syncPrefs.held = emptyList(); held.value = emptyList()
+        viewModelScope.launch(Dispatchers.IO) {
+            val keep = dao.all().filter { it.syncKey in keys }
+            dao.touchAdded(keep.map { it.id }, System.currentTimeMillis())
+            dev.pulse.player.sync.SyncWorker.enqueue(pulse)
+            messages.tryEmit("Keeping ${keep.size} song${if (keep.size == 1) "" else "s"} · sending ${if (keep.size == 1) "it" else "them"} back")
+        }
+    }
+    fun laterHeld() { held.value = emptyList() }   // asked again after the next sync or when Pulse opens
+
     // ── Duplicates ──
     val duplicates = MutableStateFlow<List<dev.pulse.player.library.Removals.DupGroup>?>(null)
     val findingDuplicates = MutableStateFlow(false)
@@ -305,6 +332,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        // a sync that finished while Pulse is open may have songs to ask about
+        viewModelScope.launch {
+            work.getWorkInfosForUniqueWorkFlow(dev.pulse.player.sync.SyncWorker.UNIQUE).collect { infos ->
+                if (infos.any { it.state.isFinished }) refreshHeld()
+            }
+        }
         viewModelScope.launch {
             var seen: MutableSet<UUID>? = null    // jobs finished before this screen opened aren't reported
             work.getWorkInfosForUniqueWorkFlow(LyricsWorker.UNIQUE).collect { infos ->

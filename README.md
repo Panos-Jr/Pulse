@@ -34,7 +34,7 @@ A music player for Android, iPhone, Windows, macOS and Linux, with downloads fro
 
 **Wi-Fi sync**
 - Pair your phone and computer once with a 6-digit code. Songs, lyrics, liked songs and playlists then sync both ways over your local network, never through the internet.
-- The newest edit wins, playlist deletions sync, and song deletions never do.
+- The newest edit wins and deletions sync. A song removed on the phone is removed everywhere; a song removed on a computer is only removed from the phone after it asks you (or you keep it and it goes back).
 - Pair a phone with as many computers as you like: "Sync all" makes every computer and the phone end up with the same music, likes and playlists.
 - Phone to phone (iPhone or Android, same Wi-Fi): merge two phones' libraries, or send another phone a few songs or playlists. One phone hosts a short session with a code.
 - Songs you remove stay removed on every device, and **Find duplicates** cleans up songs that are in your library twice.

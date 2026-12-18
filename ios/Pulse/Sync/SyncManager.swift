@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import UIKit
 
@@ -55,7 +56,14 @@ final class SyncManager {
     private(set) var lastError: String?
     private(set) var lastSync: Date?
     private(set) var jobs: [RemoteJob] = []
+    /// Songs a computer removed that are still on this phone, waiting for "remove here too" or "keep".
+    private(set) var held: [HeldRemoval] = []
+    /// Also sync automatically on mobile data (off: automatic syncs wait for Wi-Fi; Sync now always goes).
+    private(set) var syncOnMobileData = false
+    func setSyncOnMobileData(_ on: Bool) { syncOnMobileData = on; defaults.set(on, forKey: "sync.mobileData") }
     let discovery = Discovery()
+    @ObservationIgnored private let path = NWPathMonitor()
+    @ObservationIgnored private var onCellular = false
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let defaults: UserDefaults
@@ -79,7 +87,11 @@ final class SyncManager {
     /// `tokens` is for tests (slot id → token); the app keeps them in the Keychain.
     init(library: Library, defaults: UserDefaults = .standard, tokens: [String: String]? = nil) {
         self.library = library; self.defaults = defaults; self.useKeychain = tokens == nil
+        syncOnMobileData = defaults.bool(forKey: "sync.mobileData")
         if let d = defaults.data(forKey: "sync.computers"), let list = try? JSONDecoder().decode([Computer].self, from: d) { computers = list }
+        // Deleting the app clears its settings but not the Keychain: the paired computers come back with their tokens
+        else if tokens == nil, let s = Keychain.get("computers"), let list = try? JSONDecoder().decode([Computer].self, from: Data(s.utf8)) { computers = list }
+        if let d = defaults.data(forKey: "sync.held"), let list = try? JSONDecoder().decode([HeldRemoval].self, from: d) { held = list }
         if let tokens { self.tokens = tokens } else {
             for c in computers { keychainToken(c.id).map { self.tokens[c.id] = $0 } }
             migrate()
@@ -87,6 +99,11 @@ final class SyncManager {
         computers.removeAll { self.tokens[$0.id] == nil }   // a slot without its token can't be used
         lastSync = defaults.object(forKey: "sync.last") as? Date
         lastResult = defaults.string(forKey: "sync.lastResult")
+        path.pathUpdateHandler = { [weak self] p in
+            let cell = p.usesInterfaceType(.cellular) && !p.usesInterfaceType(.wifi) && !p.usesInterfaceType(.wiredEthernet)
+            Task { @MainActor in self?.onCellular = cell }
+        }
+        path.start(queue: DispatchQueue(label: "pulse.path"))
     }
     private func keychainToken(_ id: String) -> String? { Keychain.get("token.\(id)") }
 
@@ -105,7 +122,11 @@ final class SyncManager {
     }
 
     static var deviceName: String { UIDevice.current.name }
-    private func save() { defaults.set(try? JSONEncoder().encode(computers), forKey: "sync.computers") }
+    private func save() {
+        let d = try? JSONEncoder().encode(computers)
+        defaults.set(d, forKey: "sync.computers")
+        if useKeychain { Keychain.set("computers", computers.isEmpty ? nil : d.flatMap { String(data: $0, encoding: .utf8) }) }
+    }
     private func edit(_ id: String, _ change: (inout Computer) -> Void) {
         guard let i = computers.firstIndex(where: { $0.id == id }) else { return }
         change(&computers[i]); save()
@@ -219,6 +240,7 @@ final class SyncManager {
     }
     func syncIfStale() {
         if let lastSync, Date().timeIntervalSince(lastSync) < 120 { return }
+        if onCellular && !syncOnMobileData { return }   // automatic syncs wait for Wi-Fi unless you allow mobile data
         sync()
     }
     func cancelSync() { syncTask?.cancel() }
@@ -236,6 +258,7 @@ final class SyncManager {
             UIApplication.shared.endBackgroundTask(bg)
         }
         var reached: [String] = [], failures: [String] = [], received = 0, sent = 0
+        var heldNow: [HeldRemoval] = []
         rounds: for round in 1...2 {
             let targets = round == 1 ? list.map(\.id) : Array(reached.dropLast())
             if round == 2 && targets.isEmpty { break }
@@ -250,13 +273,15 @@ final class SyncManager {
                     continue
                 }
                 do {
-                    let r = try await SyncEngine(api: api(computer(id) ?? c), local: IOSSyncLocal(library: library)).run { [weak self] p in
+                    // songs removed on a computer are only removed here after you say so; removals made here just go through
+                    let r = try await SyncEngine(api: api(computer(id) ?? c), local: IOSSyncLocal(library: library)).run(confirmRemovals: true) { [weak self] p in
                         self?.progress = SyncProgress(phase: label + p.phase, done: p.done, total: p.total)
                     }
                     status[id]?.verifiedAt = Date()
                     edit(id) { $0.learn(r.addresses); $0.lastSync = Date(); $0.lastResult = r.summary }
                     if round == 1 { reached.append(id) }
                     received += r.received; sent += r.sent
+                    for t in r.held where !heldNow.contains(where: { $0.key == t.key }) { heldNow.append(HeldRemoval(key: t.key, title: t.title, artist: t.artist, from: c.name)) }
                 } catch is CancellationError {
                     break rounds
                 } catch let e as SyncError where e.status == 401 {
@@ -283,8 +308,25 @@ final class SyncManager {
             }
             if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
             defaults.set(lastSync, forKey: "sync.last"); defaults.set(lastResult, forKey: "sync.lastResult")
+            setHeld(heldNow)   // what the computers we reached still want removed
         }
         if pendingSync { pendingSync = false; sync() }
+    }
+
+    // MARK: songs removed on a computer
+    private func setHeld(_ list: [HeldRemoval]) { held = list; defaults.set(try? JSONEncoder().encode(list), forKey: "sync.held") }
+    /// Remove them here too (and remember it, like any removal).
+    func removeHeld() {
+        let keys = Set(held.map(\.key))
+        library.remove(Set(library.tracks.filter { $0.syncKey.map(keys.contains) ?? false }.map(\.id)))
+        setHeld([])
+    }
+    /// Keep them: they count as added again, and the next sync sends them back.
+    func keepHeld() {
+        let keys = Set(held.map(\.key))
+        library.touchAdded(Set(library.tracks.filter { $0.syncKey.map(keys.contains) ?? false }.map(\.id)))
+        setHeld([])
+        sync()
     }
 
     // MARK: remote downloads & search (run by a computer: the main one if it answers, else any other)
@@ -338,3 +380,6 @@ final class SyncManager {
         }
     }
 }
+
+/// A song removed on a computer (`from`) that this phone still has.
+struct HeldRemoval: Codable, Equatable, Identifiable { var key: String; var title: String; var artist: String; var from: String; var id: String { key } }

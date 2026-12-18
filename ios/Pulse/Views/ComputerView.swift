@@ -16,8 +16,8 @@ struct ComputerView: View {
                 if s.isPaired {
                     Section { syncAll } footer: {
                         Text(s.computers.count > 1
-                             ? "Every computer's music, likes, lyrics and playlists meet on this iPhone, so they all end up the same. Deleting a song never syncs."
-                             : "Sync brings over songs, likes, lyrics and playlists both ways. Deleting a song never syncs, so nothing gets lost.")
+                             ? "Every computer's music, likes, lyrics and playlists meet on this iPhone, so they all end up the same. Songs you remove here are removed on your computers too; songs removed on a computer are only removed here after you say so."
+                             : "Sync brings over songs, likes, lyrics and playlists both ways. Songs you remove here are removed on your computer too; songs removed on the computer are only removed here after you say so.")
                     }
                     Section(s.computers.count > 1 ? "Your computers" : "Your computer") {
                         ForEach(Array(s.computers.enumerated()), id: \.element.id) { i, c in
@@ -25,6 +25,12 @@ struct ComputerView: View {
                         }
                         Button { adding = true } label: { Label("Pair another computer", systemImage: "plus") }
                             .accessibilityIdentifier("pair.another")
+                    }
+                    Section {
+                        Toggle("Sync on mobile data", isOn: Binding(get: { s.syncOnMobileData }, set: { s.setSyncOnMobileData($0) }))
+                            .accessibilityIdentifier("sync.mobileData")
+                    } footer: {
+                        Text("Off: Pulse syncs by itself only on Wi-Fi. Sync now always works on any connection; away from home your computer is reachable with Tailscale.")
                     }
                     Section("Downloads") { jobs }
                 }

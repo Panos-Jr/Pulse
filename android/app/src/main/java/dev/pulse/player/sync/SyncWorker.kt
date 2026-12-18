@@ -49,13 +49,17 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         // so every computer (and this phone) ends up with the same music, likes and playlists.
         val reached = mutableListOf<String>()
         var received = 0; var sent = 0; val failed = mutableListOf<String>()
+        val held = LinkedHashMap<String, HeldRemoval>()
         for (round in 1..2) {
             val targets = if (round == 1) list else list.filter { it.id in reached }.dropLast(1)
             if (round == 2 && targets.isEmpty()) break
             for (c0 in targets) {
                 val c = prefs.computer(c0.id) ?: continue
                 when (val r = syncOne(app, prefs, c, list.size > 1)) {
-                    is One.Ok -> { if (round == 1) reached += c.id; received += r.result.received; sent += r.result.sent }
+                    is One.Ok -> {
+                        if (round == 1) reached += c.id; received += r.result.received; sent += r.result.sent
+                        r.result.held.forEach { t -> held.putIfAbsent(t.key, HeldRemoval(t.key, t.title, t.artist, c.name)) }
+                    }
                     is One.Failed -> if (round == 1) failed += "${c.name}: ${r.message}"
                 }
             }
@@ -71,6 +75,10 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             }
         }
         prefs.lastResult = summary
+        if (reached.isNotEmpty()) {
+            prefs.held = held.values.toList()   // what the computers we reached still want removed
+            if (held.isNotEmpty()) askAboutRemovals(held.values.toList())
+        }
         if (reached.isNotEmpty()) runCatching { app.importer.lrcFiles.sync() }   // lyrics that came from the computer get .lrc files too
         return if (reached.isEmpty()) Result.failure(workDataOf(KEY_ERROR to summary)) else Result.success(workDataOf(KEY_RESULT to summary))
     }
@@ -90,7 +98,8 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         val api = SyncApi(endpoint.host, endpoint.port, c.token)
         return try {
             var last = 0L
-            val r = SyncEngine(api, AndroidSyncLocal(app)).run { p ->
+            // songs removed on a computer are only removed here after you say so (Pulse asks); removals made here just go through
+            val r = SyncEngine(api, AndroidSyncLocal(app)).run(confirmRemovals = true) { p ->
                 setProgressAsync(workDataOf(KEY_PHASE to label + p.phase, KEY_DONE to p.done, KEY_TOTAL to p.total))
                 val now = System.currentTimeMillis()
                 if (now - last > 400) { last = now; notify(info(label + p.phase, p.done, p.total)) }
@@ -108,6 +117,19 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     private fun fail1(prefs: SyncPrefs, c: PairedComputer, msg: String): One {
         prefs.update(c.id) { it.copy(lastResult = msg) }
         return One.Failed(msg)
+    }
+
+    /** "3 songs were removed on Pulse on Laptop": tapping opens Pulse, which asks remove or keep. */
+    private fun askAboutRemovals(list: List<HeldRemoval>) = runCatching {
+        val ctx = applicationContext
+        val open = android.app.PendingIntent.getActivity(ctx, 0, ctx.packageManager.getLaunchIntentForPackage(ctx.packageName),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        val from = list.map { it.from }.distinct().joinToString(", ")
+        val n = NotificationCompat.Builder(ctx, CHANNEL).setSmallIcon(R.drawable.ic_note)
+            .setContentTitle("${list.size} song${if (list.size == 1) " was" else "s were"} removed on $from")
+            .setContentText("Open Pulse to remove ${if (list.size == 1) "it" else "them"} here too, or keep ${if (list.size == 1) "it" else "them"}.")
+            .setContentIntent(open).setAutoCancel(true).build()
+        ctx.getSystemService(NotificationManager::class.java).notify(NOTIF + 1, n)
     }
 
     private fun notify(i: ForegroundInfo) = runCatching {

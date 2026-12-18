@@ -26,7 +26,11 @@ interface SyncLocal {
 }
 
 data class SyncProgress(val phase: String, val done: Int = 0, val total: Int = 0)
-data class SyncResult(val received: Int, val sent: Int, val playlists: Int, val failed: Int, val computer: String, val addresses: List<Endpoint> = emptyList()) {
+data class SyncResult(
+    val received: Int, val sent: Int, val playlists: Int, val failed: Int, val computer: String, val addresses: List<Endpoint> = emptyList(),
+    /** Songs the other side removed that are still on this phone, waiting for you to say remove or keep (see confirmRemovals). */
+    val held: List<WireTrack> = emptyList(),
+) {
     fun summary() = buildString {
         if (received == 0 && sent == 0) append("Everything was already in sync") else {
             append(listOfNotNull(
@@ -49,14 +53,25 @@ class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
      * receiveOnly: a phone sharing a selection ("send" session): take its songs and playlists, send nothing back,
      * and keep this phone's own likes and play counts.
      */
-    suspend fun run(receiveOnly: Boolean = false, onProgress: (SyncProgress) -> Unit = {}): SyncResult {
+    /**
+     * confirmRemovals: songs removed on the other side are not removed from this phone straight away; they're returned
+     * in [SyncResult.held] (and neither sent back nor removed) until you choose. Removals made on this phone always go through.
+     */
+    suspend fun run(receiveOnly: Boolean = false, confirmRemovals: Boolean = false, onProgress: (SyncProgress) -> Unit = {}): SyncResult {
         onProgress(SyncProgress("Comparing libraries"))
         val remote = api.manifest()
         // 1. songs removed on either side stay removed (a removal made before a copy was added again doesn't count)
+        var held = emptyList<WireTrack>()
         if (!receiveOnly) {
             val removals = SyncRules.mergeRemoved(local.removed(), remote.removed ?: emptyList()).filter { SyncRules.stillRemoved(it, remote.tracks) }
-            local.applyRemoved(removals)
+            if (confirmRemovals) {
+                val before = local.tracks().associateBy { it.key }
+                held = removals.mapNotNull { r -> before[r.key]?.takeIf { it.addedAt <= r.at } }
+            }
+            val heldKeys = held.mapTo(HashSet()) { it.key }
+            local.applyRemoved(removals.filter { it.key !in heldKeys })
         }
+        val heldKeys = held.mapTo(HashSet()) { it.key }
         // 2. the same file under different keys (e.g. after a reinstall the phone only knows it by its content): one song
         var mine = local.tracks()
         val theirByHash = remote.tracks.filter { it.hash != null }.associateBy { it.hash!! }
@@ -72,7 +87,7 @@ class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
         val myHashes = mine.mapNotNullTo(HashSet()) { it.hash }
         val theirHashes = theirByHash.keys
         val toGet = remote.tracks.filter { it.key !in myKeys && (it.hash == null || it.hash !in myHashes) && it.key !in gone }
-        val toSend = if (receiveOnly) emptyList() else mine.filter { it.key !in theirKeys && (it.hash == null || it.hash !in theirHashes) && it.key !in gone }
+        val toSend = if (receiveOnly) emptyList() else mine.filter { it.key !in theirKeys && (it.hash == null || it.hash !in theirHashes) && it.key !in gone && it.key !in heldKeys }
         val total = toGet.size + toSend.size
         var done = 0; var got = 0; var sent = 0; var failed = 0
 
@@ -127,9 +142,9 @@ class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
         }
         onProgress(SyncProgress("Merging likes, lyrics & playlists", done, total))
         val merged = api.merge(local.tracks(), local.playlists(), local.removed())
-        merged.removed?.let { local.applyRemoved(it) }
+        merged.removed?.let { all -> local.applyRemoved(all.filter { it.key !in heldKeys }) }
         local.applyMeta(merged.tracks)
         local.applyPlaylists(merged.playlists)
-        return SyncResult(got, sent, merged.playlists.count { it.deletedAt == null }, failed, remote.name, remote.addresses)
+        return SyncResult(got, sent, merged.playlists.count { it.deletedAt == null }, failed, remote.name, remote.addresses, held)
     }
 }

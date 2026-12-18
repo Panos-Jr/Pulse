@@ -97,6 +97,8 @@ class SyncViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun removeAddress(id: String, e: Endpoint) { prefs.update(id) { it.removeAddress(e) }; reload() }
     fun setAuto(v: Boolean) { prefs.autoSync = v; auto.value = v }
+    val autoData = MutableStateFlow(prefs.autoSyncOnData)
+    fun setAutoData(v: Boolean) { prefs.autoSyncOnData = v; autoData.value = v }
 }
 
 @Composable
@@ -109,6 +111,7 @@ fun SyncScreen(padding: PaddingValues, onBack: () -> Unit) {
     val found by vm.found.collectAsStateWithLifecycle()
     val lastAll by vm.lastAll.collectAsStateWithLifecycle()
     val auto by vm.auto.collectAsStateWithLifecycle()
+    val autoData by vm.autoData.collectAsStateWithLifecycle()
     val addrStatus by vm.addrStatus.collectAsStateWithLifecycle()
     var pairing by remember { mutableStateOf<Computer?>(null) }
     var manual by remember { mutableStateOf(false) }
@@ -129,7 +132,7 @@ fun SyncScreen(padding: PaddingValues, onBack: () -> Unit) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             Text("Sync", style = MaterialTheme.typography.displaySmall)
             Spacer(Modifier.height(6.dp))
-            Text("Songs, lyrics, liked songs and playlists, both ways, with every computer you pair. Nothing goes through the internet, and deleting a song never deletes it anywhere else.",
+            Text("Songs, lyrics, liked songs and playlists, both ways, with every computer you pair. Nothing goes through the internet. Songs you remove here are removed on your computers too; songs removed on a computer are only removed here after you say so.",
                 color = TextDim, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(22.dp))
 
@@ -156,9 +159,17 @@ fun SyncScreen(padding: PaddingValues, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth().clickable { vm.setAuto(!auto) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Sync automatically", style = MaterialTheme.typography.titleMedium)
-                        Text("When you open Pulse on Wi-Fi", color = TextDim, style = MaterialTheme.typography.bodyMedium)
+                        Text(if (autoData) "When you open Pulse" else "When you open Pulse on Wi-Fi", color = TextDim, style = MaterialTheme.typography.bodyMedium)
                     }
                     Switch(checked = auto, onCheckedChange = vm::setAuto)
+                }
+                if (auto) Row(Modifier.fillMaxWidth().clickable { vm.setAutoData(!autoData) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Also on mobile data", style = MaterialTheme.typography.titleMedium)
+                        Text("Uses your data plan for new songs. Away from home your computer is only reachable with Tailscale or similar. Sync now always works on any connection.",
+                            color = TextDim, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Switch(checked = autoData, onCheckedChange = vm::setAutoData)
                 }
             }
 

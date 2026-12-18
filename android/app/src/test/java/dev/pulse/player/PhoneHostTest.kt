@@ -62,12 +62,12 @@ class PhoneHostTest {
         } finally { host.stop() }
     }
 
-    private suspend fun session(host: FakePhone, guest: FakePhone): SyncResult {
+    private suspend fun session(host: FakePhone, guest: FakePhone, confirm: Boolean = false): SyncResult {
         val h = PhoneHost(host, "Host", PhoneHost.Mode.MERGE) {}
         val port = h.start()
         try {
             val (token, _) = SyncApi("127.0.0.1", port).pair(h.code, "Guest")
-            return SyncEngine(SyncApi("127.0.0.1", port, token), guest).run()
+            return SyncEngine(SyncApi("127.0.0.1", port, token), guest).run(confirmRemovals = confirm)
         } finally { h.stop() }
     }
 
@@ -84,6 +84,26 @@ class PhoneHostTest {
         assertFalse(k["b1"] in b.songs)
         assertEquals(setOf(k["a2"], k["b1"]), a.removedList.map { it.key }.toSet())
         assertEquals(a.removedList.map { it.key }.toSet(), b.removedList.map { it.key }.toSet())
+    }
+
+    @Test fun removalsFromTheOtherSideWaitForYourChoice() = runBlocking {
+        val (a, b, k) = setup()
+        session(a, b)
+        a.remove(k["a2"]!!)                                      // removed on the "computer"
+        val r = session(a, b, confirm = true)
+        assertEquals(listOf(k["a2"]), r.held.map { it.key })     // the phone asks…
+        assertTrue(k["a2"] in b.songs)                          // …keeps it meanwhile…
+        assertFalse(k["a2"] in a.songs)                         // …and doesn't send it back unasked
+        // "Keep & send back": it counts as added again now
+        b.songs[k["a2"]!!]!!.let { it.wire = it.wire.copy(addedAt = System.currentTimeMillis() + 1000) }
+        val r2 = session(a, b, confirm = true)
+        assertTrue(r2.held.isEmpty()); assertEquals(1, r2.sent)
+        assertTrue(k["a2"] in a.songs)
+        assertTrue(a.removedList.none { it.key == k["a2"] })
+        // a removal made on the phone itself just goes through
+        b.remove(k["a1"]!!)
+        assertTrue(session(a, b, confirm = true).held.isEmpty())
+        assertFalse(k["a1"] in a.songs)
     }
 
     @Test fun aSongAddedAgainAfterItsRemovalComesBack() = runBlocking {
