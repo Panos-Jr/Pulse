@@ -71,3 +71,20 @@ test('cover art: set replaces the file and stamps artAt', async () => {
   assert.ok(!fs.existsSync(first), 'old cover removed');
   await assert.rejects(art.set('Youtube_x', Buffer.from('not an image')), /isn't a JPEG/);
 });
+
+test('a lyrics job reports progress the window can receive, and always finishes', async () => {
+  const v8 = require('node:v8');
+  const { Lyrics } = require('../src/main/lyrics');
+  const tracks = { a: { id: 'a', title: 'A', artist: 'X', lyricsState: 0 }, b: { id: 'b', title: 'B', artist: 'X', lyricsState: 0 } };
+  const store = { tracks, settings: {}, track: (id) => tracks[id], patch: (id, p) => Object.assign(tracks[id], p) };
+  const l = new Lyrics(store);
+  l.fetch = async () => 'notfound';
+  const seen = [];
+  l.on('job', (j) => seen.push(v8.deserialize(v8.serialize(j))));   // what Electron's IPC does: throws on a promise
+  await l.fetchMany({ ids: ['a', 'b'] });
+  assert.deepEqual(seen.map((j) => j.done), [0, 1, 2, 2]);
+  assert.equal(seen.at(-1).finished, true);
+  assert.equal(l.job, null);
+  await l.fetchMany({ ids: ['a'] });   // the next search isn't blocked
+  assert.equal(seen.at(-1).total, 1);
+});

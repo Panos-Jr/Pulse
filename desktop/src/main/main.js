@@ -282,7 +282,7 @@ function ipc() {
   h('update:open', () => shell.openExternal(updater.state.downloadUrl || 'https://github.com/Panos-Jr/Pulse/releases/latest'));
   h('art:findMissing', () => { artwork.findMissing().catch(() => {}); return true; });
   h('lyrics:fetchAll', (all) => { lyrics.fetchMany({ all }).catch(() => {}); return true; });
-  h('lyrics:job', () => lyrics.job && { ...lyrics.job, promise: undefined });
+  h('lyrics:job', () => lyrics.job && { ...lyrics.job });
 
   // import
   h('import:files', async () => {

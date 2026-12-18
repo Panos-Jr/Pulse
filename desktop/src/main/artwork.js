@@ -56,11 +56,12 @@ class Artwork extends EventEmitter {
 
   /** Gives every song without a cover the best match found online. */
   async findMissing() {
-    if (this.job) return this.job.promise;
+    if (this.running) return this.running;
     const todo = Object.values(this.store.tracks).filter((t) => !t.art || !fs.existsSync(t.art)).map((t) => t.id);
     const job = { done: 0, total: todo.length, found: 0, notFound: 0, failed: 0 };
     this.job = job; this.emit('job', { ...job });
-    job.promise = (async () => {
+    // (like lyrics: the job object goes to the window, so no promise inside it)
+    this.running = (async () => {
       let i = 0;
       const worker = async () => {
         while (i < todo.length) {
@@ -73,10 +74,9 @@ class Artwork extends EventEmitter {
         }
       };
       await Promise.all([worker(), worker()]);
-      this.job = null; this.emit('job', { ...job, finished: true });
-      return { ...job, promise: undefined };
-    })();
-    return job.promise;
+      return { ...job };
+    })().finally(() => { this.job = null; this.running = null; try { this.emit('job', { ...job, finished: true }); } catch {} });
+    return this.running;
   }
 }
 

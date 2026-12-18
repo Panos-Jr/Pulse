@@ -139,7 +139,7 @@ export function broadcast(force = false) {
   const L = A.lyrics.lines;
   api.sendState({
     id: t?.id || null, title: t?.title || '', artist: t?.artist || '', art: t?.art ? `pulse://art/${encodeURIComponent(t.id)}?v=${t.artAt || 0}` : null,
-    playing: !a.paused, position: pos, duration: (a.duration || 0) * 1000, liked: !!t?.liked, accent: A.accent,
+    playing: !a.paused, position: pos, duration: (a.duration || 0) * 1000, liked: !!t?.liked, accent: A.accent, volume: a.volume,
     line: i >= 0 ? L[i]?.text : (L[0] ? '' : A.lyrics.plain ? '' : ''), next: L[i + 1]?.text || '', hasSynced: L.length > 0,
     lineStart: i >= 0 ? L[i].t : 0, lineEnd: L[i + 1]?.t ?? (a.duration || 0) * 1000,
   });
@@ -307,11 +307,13 @@ export function trackMenu(ids, { inPlaylist } = {}) {
 const process = { platform: api.platform };
 
 // ── Persistence (debounced) ───────────────────────────────────
-let saveT = null;
+let saveT = null; let pending = {};
+/** Applies a settings change now and saves it 400 ms later (changes in between are saved together). */
 export function saveSettings(patch) {
   Object.assign(A.lib.settings, patch);
-  clearTimeout(saveT); const p = { ...(saveT?.p || {}), ...patch };
-  saveT = setTimeout(() => { call('settings:set', p); saveT = null; }, 400); saveT.p = p;
+  pending = { ...pending, ...patch };
+  clearTimeout(saveT);
+  saveT = setTimeout(() => { const p = pending; pending = {}; saveT = null; call('settings:set', p); }, 400);
 }
 export const saveQueue = () => { if (player.original.length) call('settings:set', { queue: player.snapshot() }); };
 setInterval(saveQueue, 15000);

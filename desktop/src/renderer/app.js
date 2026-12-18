@@ -1,5 +1,5 @@
 import { html, render, Component } from '../../node_modules/htm/preact/standalone.module.js';
-import { A, bump, call, api, player, useApp, setLibrary, go, closeAll, toast, addDownload, newPlaylist, removeTracks, viewTracks, playIds } from './core.js';
+import { A, bump, call, saveSettings, api, player, useApp, setLibrary, go, closeAll, toast, addDownload, newPlaylist, removeTracks, viewTracks, playIds } from './core.js';
 import {
   TitleBar, Sidebar, ListView, SearchView, DownloadsView, InsightsView, SettingsView, PlayerBar, EqPopover, NowPlaying,
   QueuePanel, ContextMenu, Dialog, Palette, Toasts, UpdateCard,
@@ -70,6 +70,8 @@ api.on('player:command', (c) => {
   if (c === 'toggle') player.toggle(); else if (c === 'next') player.next(); else if (c === 'prev') player.prev();
   else if (c === 'like' && player.current) call('track:update', player.current, { liked: !player.track?.liked });
   else if (c?.seek != null) player.seek(c.seek / 1000);
+  else if (c === 'mute') { player.toggleMute(); saveSettings({ volume: player.audio.volume }); bump(); }
+  else if (c?.volume != null) { player.setVolume(+c.volume); saveSettings({ volume: player.audio.volume }); bump(); }
 });
 
 // ── Keyboard ──────────────────────────────────────────────────

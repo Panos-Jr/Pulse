@@ -20,6 +20,9 @@
   .corner .iconbtn:hover { background: #ffffff24; }
   .wrap { padding-right: 34px; }
   .art { -webkit-app-region: no-drag; cursor: pointer; }
+  .volbox { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+  .volbox .iconbtn { width: 28px; height: 28px; }
+  .volbox input { width: 64px; }
 </style></head>
 <body>
   <div class="bgart" id="bg"></div>
@@ -33,7 +36,11 @@
         <button class="iconbtn" data-c="prev"><svg class="icon" viewBox="0 0 24 24"><path d="M18 6.5v11a1 1 0 0 1-1.55.83l-7.5-5.5a1 1 0 0 1 0-1.66l7.5-5.5A1 1 0 0 1 18 6.5zM6 6h2v12H6z"/></svg></button>
         <button class="playbtn" data-c="toggle"><svg class="icon" viewBox="0 0 24 24"><path id="pp" d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.29-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg></button>
         <button class="iconbtn" data-c="next"><svg class="icon" viewBox="0 0 24 24"><path d="M6 6.5v11a1 1 0 0 0 1.55.83l7.5-5.5a1 1 0 0 0 0-1.66l-7.5-5.5A1 1 0 0 0 6 6.5zM16 6h2v12h-2z"/></svg></button>
-        <button class="iconbtn" data-c="like" id="like"><svg class="icon" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
+        <button class="iconbtn" data-c="like" id="like" title="Like"><svg class="icon" viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
+      <div class="volbox" title="Volume (scroll to change)">
+          <button class="iconbtn" id="mute" title="Mute"><svg class="icon" viewBox="0 0 24 24" style="width:17px;height:17px"><path id="volicon" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.47 4.47 0 0 0 2.5-4z"/></svg></button>
+          <input type="range" class="slider vol" id="vol" min="0" max="1" step="0.01" value="0.8" />
+        </div>
       </div>
       <div class="bar" id="bar"><i id="prog" style="width:0%"></i></div>
     </div>

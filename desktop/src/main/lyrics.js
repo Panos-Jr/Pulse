@@ -11,7 +11,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const find = (title, artist, durationSec) => findLyrics(title, artist, durationSec);
 
 class Lyrics extends EventEmitter {
-  constructor(store) { super(); this.store = store; this.job = null; }
+  constructor(store) { super(); this.store = store; this.job = null; this.running = null; }
 
   /** 'found' | 'notfound' | 'failed' */
   async fetch(id) {
@@ -35,14 +35,17 @@ class Lyrics extends EventEmitter {
     try { fs.writeFileSync(t.path.replace(/\.[^.\\/]+$/, '.lrc'), t.lyricsSynced); } catch {}
   }
 
+  /** Progress for the window; a listener that fails never stops the job. */
+  tell(j) { try { this.emit('job', j); } catch {} }
+
   /** Batch with 3 in flight, then a slower second pass for anything that hit a network error. */
   async fetchMany({ ids, all = false } = {}) {
-    if (this.job) return this.job.promise;
+    if (this.running) return this.running;
     const tracks = Object.values(this.store.tracks);
     const todo = ids ? ids : tracks.filter((t) => t.lyricsState !== 1 && (all || t.lyricsState !== 2)).map((t) => t.id);
     const job = { done: 0, total: todo.length, found: 0, notFound: 0, failed: 0 };
     this.job = job;
-    this.emit('job', { ...job });
+    this.tell({ ...job });
     const run = async () => {
       const failed = [];
       let i = 0;
@@ -52,7 +55,7 @@ class Lyrics extends EventEmitter {
           const r = await this.fetch(id);
           if (r === 'found') job.found++; else if (r === 'notfound') job.notFound++; else failed.push(id);
           job.done++;
-          this.emit('job', { ...job });
+          this.tell({ ...job });
         }
       };
       await Promise.all([worker(), worker(), worker()]);
@@ -64,12 +67,15 @@ class Lyrics extends EventEmitter {
           await sleep(300);
         }
       }
-      this.job = null;
-      this.emit('job', { ...job, finished: true });
       return job;
     };
-    job.promise = run();
-    return job.promise;
+    // the job object is sent to the window as is, so it holds only numbers (a promise in it can't be sent,
+    // which left "Finding lyrics 0 / 1" on screen for good and blocked every later search)
+    this.running = run().finally(() => {
+      this.job = null; this.running = null;
+      this.tell({ ...job, finished: true });
+    });
+    return this.running;
   }
 }
 
