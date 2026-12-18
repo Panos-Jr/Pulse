@@ -10,6 +10,7 @@ import dev.pulse.player.data.Track
 import dev.pulse.player.library.LocalNames
 import dev.pulse.player.library.Covers
 import dev.pulse.player.library.MusicStore
+import dev.pulse.player.library.Removals
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -36,27 +37,26 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
         return size to (name?.let(LocalNames::ext)?.takeIf { it.isNotBlank() } ?: "m4a")
     }
 
-    private fun keyOf(t: Track, size: Long): String? {
+    /** Content fingerprint, cached in the database until the file's size changes. */
+    private suspend fun hashOf(t: Track, size: Long): String? {
+        if (t.contentHash != null && t.hashSize == size) return t.contentHash
+        val h = Removals.contentHash(cr, t) ?: return null
+        dao.setHash(t.id, h, size)
+        return h
+    }
+
+    private suspend fun keyOf(t: Track, size: Long): String? {
         t.syncKey?.let { return it }
         if (t.origin == Origin.DOWNLOADED && SyncRules.isSourceKey(t.id)) return t.id
         if (size <= 0) return null
-        return runCatching {
-            cr.openFileDescriptor(uriOf(t), "r")!!.use { pfd ->
-                FileInputStream(pfd.fileDescriptor).channel.use { ch ->
-                    SyncRules.contentKey(size) { pos, len ->
-                        val buf = ByteBuffer.allocate(len); var p = pos
-                        while (buf.hasRemaining()) { val n = ch.read(buf, p); if (n <= 0) break; p += n }
-                        buf.array().copyOf(buf.position())
-                    }
-                }
-            }
-        }.getOrNull()
+        return hashOf(t, size)
     }
 
-    private fun Track.wire(key: String, size: Long, ext: String) = WireTrack(
+    private fun Track.wire(key: String, size: Long, ext: String, hash: String?) = WireTrack(
         key = key, title = title, artist = artist, durationMs = durationMs, ext = ext, size = size,
         hasArt = artworkPath?.let { File(it).exists() } == true, liked = liked, likedAt = likedAt, plays = plays,
         lyricsSynced = lyricsSynced, lyricsPlain = lyricsPlain, lyricsOffsetMs = lyricsOffsetMs, lyricsAt = lyricsAt, artAt = artAt,
+        hash = hash, addedAt = addedAt,
     )
 
     override suspend fun tracks(): List<WireTrack> = withContext(Dispatchers.IO) {
@@ -68,7 +68,7 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
             if (t.syncKey != key) dao.setSyncKey(t.id, key)          // hashed once, then cached
             if (keyToTrack.containsKey(key)) return@mapNotNull null  // same file twice in the library
             keyToTrack[key] = t; idToKey[t.id] = key
-            t.wire(key, size, ext)
+            t.wire(key, size, ext, hashOf(t, size))
         }
     }
 
@@ -96,6 +96,8 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
 
     override suspend fun saveIncoming(t: WireTrack, audio: File, art: File?) = withContext(Dispatchers.IO) {
         val id = SyncRules.idForKey(t.key)
+        if (dao.byKey(id, t.key) != null) return@withContext   // already here (a retried transfer): never a second copy
+        app.removals.forget(t.key)   // received on purpose, so it's no longer "removed"
         val artFile = art?.let { a -> File(app.importer.artDir, "${Covers.safe(id)}-${t.artAt}.img").also { a.copyTo(it, overwrite = true) } }
         val published = MusicStore.publish(app, audio, t.artist, t.title)
         val uri = published ?: run {   // couldn't reach Music/Pulse: keep a private copy
@@ -108,10 +110,32 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
             liked = t.liked, likedAt = t.likedAt, plays = t.plays,
             lyricsSynced = t.lyricsSynced, lyricsPlain = t.lyricsPlain, lyricsOffsetMs = t.lyricsOffsetMs, lyricsAt = t.lyricsAt,
             lyricsState = if (t.lyricsSynced != null || t.lyricsPlain != null) LyricsState.FOUND else LyricsState.NOT_FETCHED,
-            artAt = t.artAt,
+            artAt = t.artAt, contentHash = t.hash, hashSize = if (t.hash != null) audio.length() else 0,
         )
         dao.upsert(track)
+        dao.deleteOthersWithUri(track.uri, id)
         keyToTrack[t.key] = track; idToKey[id] = t.key
+    }
+
+    override suspend fun removed(): List<Removal> {
+        val copies = keyToTrack.map { (k, t) -> WireTrack(key = k, title = "", artist = "", addedAt = t.addedAt) }
+        return app.removals.list().filter { SyncRules.stillRemoved(it, copies) }
+    }
+
+    override suspend fun applyRemoved(all: List<Removal>): Unit = withContext(Dispatchers.IO) {
+        if (keyToTrack.isEmpty()) tracks()
+        val keep = all.filter { r -> keyToTrack[r.key]?.let { it.addedAt <= r.at } ?: true }
+        val gone = keep.mapNotNull { keyToTrack[it.key] }
+        app.removals.save(keep)
+        if (gone.isNotEmpty()) {
+            app.removals.remove(gone, record = false)
+            gone.forEach { t -> idToKey.remove(t.id)?.let(keyToTrack::remove) }
+        }
+    }
+
+    override suspend fun adoptKey(mine: String, theirs: String): Unit = withContext(Dispatchers.IO) {
+        val t = keyToTrack[mine] ?: return@withContext
+        dao.setSyncKey(t.id, theirs)
     }
 
     /** Sync key of a library song (after tracks() ran). */

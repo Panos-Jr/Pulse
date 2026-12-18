@@ -47,3 +47,11 @@ test('playlists: newest wins, deletions travel, new ones are added', () => {
   const m2 = S.mergePlaylists([{ id: 'p2', name: 'Revived', keys: [], updatedAt: 40 }], remote);
   assert.equal(m2.find((p) => p.id === 'p2').name, 'Revived');
 });
+
+test('removals merge (newest per key) and stop counting once the song is added again', () => {
+  const S = require('../src/main/syncCore');
+  const m = S.mergeRemoved([{ key: 'a', at: 5 }, { key: 'b', at: 9 }], [{ key: 'a', at: 7 }, { key: '', at: 1 }, { key: 'c', at: 0 }]);
+  assert.deepEqual(m, [{ key: 'b', at: 9 }, { key: 'a', at: 7 }]);
+  assert.equal(S.stillRemoved({ key: 'a', at: 7 }, [{ key: 'a', addedAt: 6 }]), true);
+  assert.equal(S.stillRemoved({ key: 'a', at: 7 }, [{ key: 'a', addedAt: 8 }]), false);
+});

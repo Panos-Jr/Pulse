@@ -124,3 +124,53 @@ test('cover art changes travel with artAt: newer replaces, older is ignored', as
     assert.equal((await fetch(`${base}/art/Youtube_a`, { method: 'PUT', headers: { ...auth, 'X-Pulse-Art-At': '9000' }, body: Buffer.from('<html>') })).status, 400);
   } finally { await sync.stop(); }
 });
+
+async function paired(h) {
+  const { code } = h.sync.startPairing();
+  const { token } = await fetch(`${h.base}/pair`, { method: 'POST', body: JSON.stringify({ code, device: 'p' }) }).then(j);
+  return { Authorization: `Bearer ${token}` };
+}
+
+test('a song removed on the phone is removed here and stays out of the manifest', async () => {
+  const h = await hub();
+  try {
+    const auth = await paired(h);
+    const removedAt = Date.now() + 1000;   // after the song was added here
+    const merged = await fetch(`${h.base}/merge`, { method: 'POST', headers: auth, body: JSON.stringify({ tracks: [], playlists: [], removed: [{ key: 'Youtube_a', at: removedAt }] }) }).then(j);
+    assert.equal(h.store.track('Youtube_a'), undefined);
+    assert.deepEqual(merged.removed, [{ key: 'Youtube_a', at: removedAt }]);
+    const m = await fetch(`${h.base}/manifest`, { headers: auth }).then(j);
+    assert.deepEqual(m.tracks, []);
+    assert.deepEqual(m.removed, [{ key: 'Youtube_a', at: removedAt }]);
+  } finally { await h.sync.stop(); }
+});
+
+test('a removal older than our copy does not delete it (the song was added again since)', async () => {
+  const h = await hub();
+  try {
+    const auth = await paired(h);
+    const merged = await fetch(`${h.base}/merge`, { method: 'POST', headers: auth, body: JSON.stringify({ tracks: [], playlists: [], removed: [{ key: 'Youtube_a', at: 5 }] }) }).then(j);
+    assert.ok(h.store.track('Youtube_a'));
+    assert.deepEqual(merged.removed, []);
+  } finally { await h.sync.stop(); }
+});
+
+test('the same file under another key is recognised, and a retried upload is saved once', async () => {
+  const h = await hub();
+  try {
+    const auth = await paired(h);
+    const m = await fetch(`${h.base}/manifest`, { headers: auth }).then(j);
+    const hash = m.tracks[0].hash;
+    assert.match(hash, /^C_[0-9a-f]{24}$/);
+    const meta = (o) => Buffer.from(JSON.stringify({ title: 'A', artist: 'X', ext: 'mp3', ...o })).toString('base64');
+    // the phone lost the download id (reinstall) and knows this file only by its content
+    const same = await fetch(`${h.base}/file/${hash}`, { method: 'PUT', headers: { ...auth, 'X-Pulse-Meta': meta({ hash }) }, body: Buffer.alloc(4000, 7) }).then(j);
+    assert.equal(same.already, true);
+    // two uploads of a new song at once (a timed-out request retried): one copy
+    const body = Buffer.alloc(300000, 3);
+    await Promise.all([1, 2].map(() => fetch(`${h.base}/file/C_new`, { method: 'PUT', headers: { ...auth, 'X-Pulse-Meta': meta({ title: 'New' }) }, body })));
+    const files = fs.readdirSync(h.store.settings.musicDir).filter((f) => f.includes('New'));
+    assert.equal(files.length, 1, files.join(', '));
+    assert.equal(Object.keys(h.store.tracks).length, 2);
+  } finally { await h.sync.stop(); }
+});

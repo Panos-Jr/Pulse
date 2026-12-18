@@ -126,5 +126,6 @@ private fun Root(vm: LibraryViewModel) {
         BackHandler(showSync && !showPlayer) { showSync = false }
         if (showAdd) AddLinkSheet(onDismiss = { showAdd = false }, onSubmit = vm::submit)
         CoverDialog(vm)
+        DuplicatesDialog(vm)
     }
 }

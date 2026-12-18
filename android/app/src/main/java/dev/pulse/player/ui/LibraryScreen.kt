@@ -140,6 +140,10 @@ fun LibraryScreen(vm: LibraryViewModel, padding: PaddingValues, onSearchOnline: 
                             leadingIcon = { Icon(Icons.Rounded.Image, null) },
                             onClick = { menu = false; vm.findMissingCovers() })
                         DropdownMenuItem(
+                            text = { Text("Find duplicate songs") },
+                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                            onClick = { menu = false; vm.findDuplicates() })
+                        DropdownMenuItem(
                             text = { Text("Update download engine") },
                             leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                             onClick = { menu = false; vm.updateEngine() })

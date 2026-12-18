@@ -51,9 +51,29 @@ class FakePhone(dir: File) : SyncLocal {
     fun add(file: File, title: String, artist: String, liked: Boolean = false): String {
         val dest = File(files, file.name).also { file.copyTo(it, true) }
         val key = RandomAccessFile(dest, "r").use { r -> SyncRules.contentKey(dest.length()) { p, l -> ByteArray(l).also { r.seek(p); r.readFully(it) } } }
-        songs[key] = Song(WireTrack(key, title, artist, durationMs = 1000, ext = dest.extension, size = dest.length(), liked = liked, likedAt = if (liked) 5000 else 0), dest)
+        songs[key] = Song(WireTrack(key, title, artist, durationMs = 1000, ext = dest.extension, size = dest.length(), liked = liked, likedAt = if (liked) 5000 else 0,
+            hash = key, addedAt = 1000), dest)
         return key
     }
+    /** A song known by its download id (like a real Pulse download); its hash is still the content's. */
+    fun addAs(sourceKey: String, file: File, title: String, addedAt: Long = 1000): String {
+        val hash = add(file, title, "Artist")
+        songs[sourceKey] = songs.remove(hash)!!.let { it.copy(wire = it.wire.copy(key = sourceKey, addedAt = addedAt)) }
+        return sourceKey
+    }
+    var removedList = mutableListOf<Removal>()
+    /** Like Removals.remove in the app: drop it, remember the removal unless another copy of the file is left. */
+    fun remove(key: String, at: Long = System.currentTimeMillis()) {
+        val s = songs.remove(key)!!
+        if (songs.values.none { it.wire.hash == s.wire.hash }) removedList = SyncRules.mergeRemoved(removedList, listOf(Removal(key, at))).toMutableList()
+    }
+    override suspend fun removed() = removedList.filter { SyncRules.stillRemoved(it, tracks()) }
+    override suspend fun applyRemoved(all: List<Removal>) {
+        val keep = all.filter { r -> songs[r.key]?.let { it.wire.addedAt <= r.at } ?: true }
+        keep.forEach { songs.remove(it.key) }
+        removedList = keep.toMutableList()
+    }
+    override suspend fun adoptKey(mine: String, theirs: String) { songs.remove(mine)?.let { songs[theirs] = it.copy(wire = it.wire.copy(key = theirs)) } }
     override suspend fun tracks() = songs.values.map { it.wire }
     override suspend fun playlists() = lists.toList()
     override suspend fun openAudio(key: String): Pair<InputStream, Long> = songs[key]!!.file.let { it.inputStream() to it.length() }
@@ -68,7 +88,9 @@ class FakePhone(dir: File) : SyncLocal {
     override fun tempFile(ext: String) = File.createTempFile("inc", ".$ext", files)
     override suspend fun saveIncoming(t: WireTrack, audio: File, art: File?) {
         val dest = File(files, "${t.artist} - ${t.title}.${t.ext}"); audio.copyTo(dest, true)
-        songs[t.key] = Song(t.copy(hasArt = art != null), dest)
+        if (songs.containsKey(t.key)) return
+        songs[t.key] = Song(t.copy(hasArt = art != null, addedAt = System.currentTimeMillis()), dest)
+        removedList.removeAll { it.key == t.key }
         if (art != null) covers[t.key] = art.readBytes()
     }
     override suspend fun applyMeta(merged: List<WireTrack>) { merged.forEach { m -> songs[m.key]?.let { it.wire = it.wire.copy(liked = m.liked, likedAt = m.likedAt, lyricsSynced = m.lyricsSynced, lyricsAt = m.lyricsAt, plays = m.plays) } } }

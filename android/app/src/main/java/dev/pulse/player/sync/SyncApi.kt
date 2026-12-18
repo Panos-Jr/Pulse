@@ -77,7 +77,7 @@ class SyncApi(val host: String, val port: Int, private val token: String? = null
     fun upload(t: WireTrack, input: InputStream, length: Long) = open("file/${enc(t.key)}", "PUT", 120_000).run {
         doOutput = true
         val meta = JSONObject().put("title", t.title).put("artist", t.artist).put("album", t.album ?: JSONObject.NULL)
-            .put("durationMs", t.durationMs).put("ext", t.ext)
+            .put("durationMs", t.durationMs).put("ext", t.ext).put("hash", t.hash ?: JSONObject.NULL)
         setRequestProperty("X-Pulse-Meta", Base64.getEncoder().encodeToString(meta.toString().toByteArray()))
         setRequestProperty("Content-Type", "application/octet-stream")
         setFixedLengthStreamingMode(length)
@@ -94,9 +94,10 @@ class SyncApi(val host: String, val port: Int, private val token: String? = null
     }
 
     /** Sends this phone's likes/lyrics/playlists; the hub keeps the newest of each and returns the result. */
-    fun merge(tracks: List<WireTrack>, playlists: List<WirePlaylist>): Manifest = postJson(
+    fun merge(tracks: List<WireTrack>, playlists: List<WirePlaylist>, removed: List<Removal> = emptyList()): Manifest = postJson(
         "merge",
-        JSONObject().put("tracks", JSONArray(tracks.map { it.toJson() })).put("playlists", JSONArray(playlists.map { it.toJson() })),
+        JSONObject().put("tracks", JSONArray(tracks.map { it.toJson() })).put("playlists", JSONArray(playlists.map { it.toJson() }))
+            .put("removed", JSONArray(removed.map { it.toJson() })),
         timeout = 120_000,
     ).let { Manifest.from(it.put("name", "")) }
 }

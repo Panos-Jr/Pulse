@@ -7,6 +7,8 @@ import UIKit
 final class Library {
     private(set) var tracks: [Track] = []
     private(set) var playlists: [Playlist] = []   // includes tombstones
+    /// Songs removed here or on another device; passed on in every sync so they don't come back.
+    private(set) var removed: [Removal] = []
     var livePlaylists: [Playlist] { playlists.filter { $0.deletedAt == nil } }
 
     let musicDir: URL
@@ -26,12 +28,12 @@ final class Library {
         load()
     }
 
-    private struct Saved: Codable { var tracks: [Track]; var playlists: [Playlist] }
+    private struct Saved: Codable { var tracks: [Track]; var playlists: [Playlist]; var removed: [Removal]? }
 
     private func load() {
         guard let data = try? Data(contentsOf: file) else { return }
         if let s = try? JSONDecoder().decode(Saved.self, from: data) {
-            tracks = s.tracks; playlists = s.playlists; reindex()
+            tracks = s.tracks; playlists = s.playlists; removed = s.removed ?? []; reindex()
         } else {   // never lose a library to a bad file: keep it aside
             try? FileManager.default.moveItem(at: file, to: file.appendingPathExtension("broken-\(nowMs())"))
         }
@@ -41,7 +43,7 @@ final class Library {
     private func changed() {
         reindex()
         saveTask?.cancel()
-        let snapshot = Saved(tracks: tracks, playlists: playlists)
+        let snapshot = Saved(tracks: tracks, playlists: playlists, removed: removed)
         let file = self.file
         saveTask = Task.detached(priority: .utility) {
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -51,7 +53,7 @@ final class Library {
     }
     func flush() {
         saveTask?.cancel()
-        if let data = try? JSONEncoder().encode(Saved(tracks: tracks, playlists: playlists)) { try? data.write(to: file, options: .atomic) }
+        if let data = try? JSONEncoder().encode(Saved(tracks: tracks, playlists: playlists, removed: removed)) { try? data.write(to: file, options: .atomic) }
     }
     private func reindex() { byId = Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($1.id, $0) }) }
 
@@ -72,8 +74,15 @@ final class Library {
     func countPlay(_ id: String) { update(id) { $0.plays += 1 } }
 
     /// Deletes the song and its file (everything in Pulse's folder belongs to Pulse) and drops it from playlists.
-    func remove(_ ids: Set<String>) {
-        for t in tracks where ids.contains(t.id) {
+    /// record: also remember the removal so other devices remove it and don't send it back (off when the removal
+    /// came from another device). Removing one of two copies of the same file removes nothing elsewhere.
+    func remove(_ ids: Set<String>, record: Bool = true) {
+        let gone = tracks.filter { ids.contains($0.id) }
+        let ident: [(key: String?, hash: String?)] = record ? gone.map { t in
+            let hash = t.contentHash ?? (try? SyncRules.contentKey(url(of: t)))
+            return (t.syncKey ?? hash, hash)
+        } : []
+        for t in gone {
             try? FileManager.default.removeItem(at: url(of: t))
             try? FileManager.default.removeItem(at: url(of: t).deletingPathExtension().appendingPathExtension("lrc"))
             if let a = artURL(of: t) { try? FileManager.default.removeItem(at: a) }
@@ -82,7 +91,28 @@ final class Library {
         for i in playlists.indices where playlists[i].trackIds.contains(where: ids.contains) {
             playlists[i].trackIds.removeAll(where: ids.contains); playlists[i].updatedAt = nowMs()
         }
+        if record {
+            let keys = Set(tracks.compactMap(\.syncKey)), hashes = Set(tracks.compactMap(\.contentHash))
+            let now = nowMs()
+            let add = ident.compactMap { i -> Removal? in
+                guard let k = i.key, !keys.contains(k), !(i.hash.map(hashes.contains) ?? false) else { return nil }
+                return Removal(key: k, at: now)
+            }
+            if !add.isEmpty { removed = SyncRules.mergeRemoved(removed, add) }
+        }
         changed()
+    }
+    func setRemoved(_ list: [Removal]) { removed = SyncRules.mergeRemoved(list, []); changed() }
+    func forgetRemoval(_ key: String) { if removed.contains(where: { $0.key == key }) { removed.removeAll { $0.key == key }; changed() } }
+
+    /// Content fingerprint of a song's file (worked out off the main thread, cached until the file's size changes).
+    func contentHash(of t: Track) async -> String? {
+        let u = url(of: t)
+        let size = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int64) ?? 0
+        if let h = t.contentHash, t.hashSize == size { return h }
+        guard let h = await Task.detached(priority: .utility, operation: { try? SyncRules.contentKey(u) }).value else { return nil }
+        update(t.id) { $0.contentHash = h; $0.hashSize = size }
+        return h
     }
 
     var knownFiles: Set<String> { Set(tracks.map { $0.file.lowercased() }) }

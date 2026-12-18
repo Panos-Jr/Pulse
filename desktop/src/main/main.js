@@ -8,6 +8,7 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const P = require('./parse');
 const { Store, norm } = require('./store');
+const S = require('./syncCore');
 const { Engine } = require('./engine');
 const { Lyrics } = require('./lyrics');
 const { Artwork } = require('./artwork');
@@ -174,6 +175,61 @@ function updateTray() {
 
 // ── IPC ──────────────────────────────────────────────────────
 const AUDIO_FILTER = [{ name: 'Audio', extensions: ['mp3', 'm4a', 'aac', 'opus', 'ogg', 'flac', 'wav', 'webm', 'weba', 'mka', 'aiff'] }];
+/**
+ * Removes songs. Files in the Pulse folder go to the trash; imported files stay where they are but are
+ * remembered so a rescan doesn't bring them back. record: also remember the removal so other devices
+ * remove the song too and don't send it back (off when the removal itself came from another device).
+ */
+async function removeTracks(ids, { record = true } = {}) {
+  const gone = ids.map((id) => store.track(id)).filter(Boolean);
+  const ident = record && sync ? gone.map((t) => ({ key: sync.keyOf(t), hash: sync.hashOf(t) })) : [];
+  const ignored = new Set(store.data.ignoredPaths || []);
+  for (const t of gone) {
+    if (t.art) fsp.rm(t.art, { force: true }).catch(() => {});
+    if (t.path && inMusicDir(t.path)) {
+      await shell.trashItem(t.path).catch(() => fsp.rm(t.path, { force: true }).catch(() => {}));
+      fsp.rm(t.path.replace(/\.[^.\\/]+$/, '.lrc'), { force: true }).catch(() => {});
+    } else if (t.path) ignored.add(norm(t.path));
+  }
+  store.data.ignoredPaths = [...ignored].slice(-20000);
+  store.remove(gone.map((t) => t.id));
+  if (ident.length) {
+    // a copy of the same file may still be here (a duplicate you removed): then nothing is removed elsewhere
+    const left = sync.byKey(); const hashes = sync.hashes;
+    const at = Date.now();
+    const add = ident.filter(({ key, hash }) => key && !left.has(key) && !(hash && hashes.has(hash))).map(({ key }) => ({ key, at }));
+    if (add.length) { store.data.removedSongs = S.mergeRemoved(store.data.removedSongs || [], add); store.save(); }
+  }
+}
+
+/** Groups of songs that are the same: identical files, or same title + artist + length (within 2 s). Best copy first. */
+function findDuplicates() {
+  if (!sync) return [];
+  const score = (t) => (t.liked ? 8 : 0) + (t.lyricsSynced ? 4 : t.lyricsPlain ? 2 : 0) + (t.art ? 2 : 0) + (t.album ? 1 : 0)
+    + Math.min(t.plays || 0, 50) / 100 - (/\(\d+\)\s*$/.test(t.title || '') ? 3 : 0);
+  const clean = (x) => String(x || '').toLowerCase().replace(/\(\d+\)\s*$/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const tracks = Object.values(store.tracks).filter((t) => t.path && fs.existsSync(t.path));
+  // union-find over "same file" and "same title + artist + length"
+  const parent = new Map(tracks.map((t) => [t.id, t.id]));
+  const root = (x) => { while (parent.get(x) !== x) x = parent.get(x); return x; };
+  const join = (a, b) => parent.set(root(a), root(b));
+  const byHash = new Map(); const byName = new Map();
+  for (const t of tracks) {
+    const h = sync.hashOf(t);
+    if (h) { if (byHash.has(h)) join(t.id, byHash.get(h)); else byHash.set(h, t.id); }
+    const k = `${clean(t.title)}|${clean(t.artist)}`;
+    const same = (byName.get(k) || []).find((o) => Math.abs((store.track(o).durationMs || 0) - (t.durationMs || 0)) <= 2000);
+    if (same) join(t.id, same);
+    byName.set(k, [...(byName.get(k) || []), t.id]);
+  }
+  const groups = new Map();
+  for (const t of tracks) { const r = root(t.id); groups.set(r, [...(groups.get(r) || []), t]); }
+  return [...groups.values()].filter((g) => g.length > 1).map((g) => ({
+    exact: new Set(g.map((t) => sync.hashOf(t))).size === 1,
+    ids: g.sort((a, b) => score(b) - score(a)).map((t) => t.id),
+  }));
+}
+
 const inMusicDir = (p) => norm(path.resolve(p)).startsWith(norm(path.resolve(store.settings.musicDir)));
 
 function ipc() {
@@ -195,20 +251,8 @@ function ipc() {
   });
   h('track:played', (id) => { const t = store.track(id); if (t) store.patch(id, { plays: (t.plays || 0) + 1, lastPlayed: Date.now() }); });
   h('track:reveal', (id) => { const t = store.track(id); if (t?.path) shell.showItemInFolder(t.path); });
-  h('tracks:remove', async (ids) => {
-    for (const id of ids) {
-      const t = store.track(id);
-      if (!t) continue;
-      if (t.art) fsp.rm(t.art, { force: true }).catch(() => {});
-      // Only files Pulse owns (in the Pulse folder) are deleted; imported files are just unlinked.
-      if (t.path && inMusicDir(t.path)) {
-        await shell.trashItem(t.path).catch(() => fsp.rm(t.path, { force: true }).catch(() => {}));
-        fsp.rm(t.path.replace(/\.[^.\\/]+$/, '.lrc'), { force: true }).catch(() => {});
-      }
-    }
-    store.remove(ids);
-  });
-
+  h('tracks:remove', (ids) => removeTracks(ids));
+  h('tracks:duplicates', () => findDuplicates());
   // playlists
   h('playlist:create', (name, ids) => store.createPlaylist(name || 'New playlist', ids || []));
   h('playlist:update', (id, patch) => !!store.updatePlaylist(id, { ...(patch.name != null && { name: patch.name }), ...(patch.trackIds && { trackIds: patch.trackIds }) }));
@@ -325,6 +369,7 @@ app.whenReady().then(() => {
   sync = new SyncServer({
     store, artDir, tmpDir: path.join(userData, 'incoming'), version: app.getVersion(),
     remote: { add: (t, o) => downloader.add(t, o), jobs: () => downloader.publicJobs(), search: (q, s) => search(engine, q, s) },
+    remove: removeTracks,
   });
   sync.on('status', (s) => send('sync:status', s));
   sync.on('paired', (name) => send('toast', { text: `Paired with ${name}`, kind: 'ok' }));

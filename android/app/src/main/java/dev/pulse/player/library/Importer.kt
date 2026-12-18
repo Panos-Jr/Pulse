@@ -53,6 +53,7 @@ class Importer(private val app: PulseApp) {
     // ── Public entry points (fire-and-forget) ───────────────────
 
     fun importDocuments(uris: List<Uri>) = launch("Importing") {
+        app.removals.unignore(uris.flatMap { listOf(it.toString(), preferMediaUri(it).toString()) })   // picked by hand: bring it back
         val found = uris.mapNotNull { uri ->
             runCatching { cr.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val name = displayName(uri) ?: return@mapNotNull null
@@ -120,6 +121,7 @@ class Importer(private val app: PulseApp) {
     /** Adds candidates not already in the library. Returns how many were added. */
     private suspend fun add(candidates: List<Candidate>, quiet: Boolean = false): Int = withContext(Dispatchers.IO) {
         val known = dao.allUris().mapTo(HashSet(), LocalNames::dedupeKey)
+        known += app.removals.ignored()   // songs you removed stay removed
         val fresh = candidates.distinctBy { LocalNames.dedupeKey(it.uri.toString()) }
             .filter { LocalNames.dedupeKey(it.uri.toString()) !in known }
         val batch = ArrayList<Track>()

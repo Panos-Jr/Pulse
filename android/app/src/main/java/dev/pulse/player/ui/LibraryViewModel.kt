@@ -115,6 +115,28 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             messages.tryEmit(if (ok) "Cover art updated" else "That isn't a JPEG, PNG or WebP image")
         }
     }
+    // ── Duplicates ──
+    val duplicates = MutableStateFlow<List<dev.pulse.player.library.Removals.DupGroup>?>(null)
+    val findingDuplicates = MutableStateFlow(false)
+    fun findDuplicates() {
+        if (findingDuplicates.value) return
+        findingDuplicates.value = true
+        viewModelScope.launch {
+            val g = runCatching { pulse.removals.duplicates() }.getOrDefault(emptyList())
+            findingDuplicates.value = false
+            if (g.isEmpty()) messages.tryEmit("No duplicate songs found") else duplicates.value = g
+        }
+    }
+    fun closeDuplicates() { duplicates.value = null }
+    fun removeDuplicates(ids: Set<String>) {
+        val gone = duplicates.value.orEmpty().flatMap { it.tracks }.filter { it.id in ids }
+        duplicates.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            pulse.removals.remove(gone)
+            messages.tryEmit("Removed ${gone.size} duplicate${if (gone.size == 1) "" else "s"}")
+        }
+    }
+
     fun findMissingCovers() {
         if (bulkCovers.value != null) return
         bulkCovers.value = "Covers…"
@@ -314,16 +336,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Downloads are deleted from Music/Pulse; imported songs are only removed from the library. */
-    fun delete(t: Track) = viewModelScope.launch(Dispatchers.IO) {
-        dao.delete(t)
-        t.artworkPath?.let { runCatching { File(it).delete() } }
-        for (p in dao.allPlaylistsIncludingDeleted()) if (t.id in p.ids) dao.upsertPlaylist(p.withIds(p.ids - t.id))
-        if (t.origin != Origin.IMPORTED) {
-            if (t.uri.isNotEmpty()) MusicStore.deleteOwned(getApplication(), Uri.parse(t.uri))
-            if (t.filePath.isNotEmpty()) runCatching { File(t.filePath).delete() }
-        }
-    }
+    /** Pulse's own files are deleted, others only leave the library; either way the song stays removed (rescans, sync). */
+    fun delete(t: Track) = viewModelScope.launch(Dispatchers.IO) { pulse.removals.remove(listOf(t)) }
 
     // ── Import / rescan ──
     val importStatus = pulse.importer.status

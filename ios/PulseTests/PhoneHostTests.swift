@@ -24,6 +24,41 @@ final class PhoneHostTests: XCTestCase {
         return host.port
     }
 
+    /// One merge session: `host` hosts, `guest` runs the normal engine.
+    private func session(_ host: Library, _ guest: Library) async throws -> SyncResult {
+        let h = PhoneHost(local: IOSSyncLocal(library: host), name: "Host", mode: .merge) { _ in }
+        let port = try await start(h)
+        defer { h.stop() }
+        let (token, _) = try await SyncAPI(host: "127.0.0.1", port: port, token: nil).pair(code: h.code, device: "Guest")
+        return try await SyncEngine(api: SyncAPI(host: "127.0.0.1", port: port, token: token), local: IOSSyncLocal(library: guest)).run()
+    }
+
+    func testARemovedSongStaysRemovedOnBothSides() async throws {
+        let a = try await phone("a", songs: [("A One", "Ann", false), ("A Two", "Ann", false)])
+        let b = try await phone("b", songs: [("B One", "Bob", false)])
+        _ = try await session(a, b)
+        XCTAssertEqual(b.tracks.count, 3)
+        b.remove([b.tracks.first { $0.title == "A Two" }!.id])          // removed on the guest…
+        let r = try await session(a, b)
+        XCTAssertEqual(r.received, 0, "…isn't sent back to it")
+        XCTAssertFalse(a.tracks.contains { $0.title == "A Two" }, "…and is removed on the host too")
+        a.remove([a.tracks.first { $0.title == "B One" }!.id])          // the other way round
+        _ = try await session(a, b)
+        XCTAssertFalse(b.tracks.contains { $0.title == "B One" })
+        XCTAssertEqual(Set(a.removed.map(\.key)), Set(b.removed.map(\.key)))
+        XCTAssertEqual(a.removed.count, 2)
+    }
+
+    func testTheSameFileUnderAnotherKeyIsOneSong() async throws {
+        let a = try await phone("a", songs: [("Faint", "Linkin Park", false)])
+        let b = try await phone("b", songs: [("Faint", "Linkin Park", false)])   // same title → same tone → same file
+        a.setSyncKey(a.tracks[0].id, "Youtube_abc")                              // a download on A; B knows it only by content
+        let r = try await session(a, b)
+        XCTAssertEqual(r.received, 0); XCTAssertEqual(r.sent, 0)
+        XCTAssertEqual(b.tracks.count, 1); XCTAssertEqual(b.tracks[0].syncKey, "Youtube_abc")
+        XCTAssertEqual(a.tracks.count, 1)
+    }
+
     func testMergeSessionGivesBothPhonesEverything() async throws {
         let a = try await phone("a", songs: [("A One", "Ann", true), ("A Two", "Ann", false)])
         let b = try await phone("b", songs: [("B One", "Bob", true)])

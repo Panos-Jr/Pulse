@@ -189,11 +189,11 @@ final class PhoneHost {
 
     private func allowed(_ key: String) -> Bool { mode == .merge || shared?.contains(key) == true }
 
-    private struct ManifestOut: Encodable { var name: String; var `protocol` = 1; var tracks: [WireTrack]; var playlists: [WirePlaylist] }
+    private struct ManifestOut: Encodable { var name: String; var `protocol` = 1; var tracks: [WireTrack]; var playlists: [WirePlaylist]; var removed: [Removal]? }
     private func manifest() async -> ManifestOut {
         var tracks = await local.tracks()
         var lists = local.playlists()
-        known = Set(tracks.map(\.key))
+        known = Set(tracks.map(\.key)).union(tracks.compactMap(\.hash))   // keys and content hashes this phone has
         if mode == .send {
             let sel = selection ?? Selection(keys: [], playlistIds: [])
             lists = lists.filter { sel.playlistIds.contains($0.id) && $0.deletedAt == nil }
@@ -205,10 +205,10 @@ final class PhoneHost {
             shared = have
         }
         onEvent(.activity("Comparing libraries…"))
-        return ManifestOut(name: name, tracks: tracks, playlists: lists)
+        return ManifestOut(name: name, tracks: tracks, playlists: lists, removed: mode == .merge ? local.removed() : nil)
     }
 
-    private struct UploadMeta: Decodable { var title: String?; var artist: String?; var album: String?; var durationMs: Int64?; var ext: String? }
+    private struct UploadMeta: Decodable { var title: String?; var artist: String?; var album: String?; var durationMs: Int64?; var ext: String?; var hash: String? }
     private func receiveFile(_ r: Request, key: String?) throws -> Response {
         guard mode == .merge else { throw Fail(status: 403, message: "This session only sends songs") }
         guard let key, key.range(of: #"^[\w-]{3,120}$"#, options: .regularExpression) != nil, let file = r.file else { throw Fail(status: 400, message: "Bad key") }
@@ -217,29 +217,33 @@ final class PhoneHost {
         let meta = (r.headers["x-pulse-meta"].flatMap { Data(base64Encoded: $0) }).flatMap { try? JSONDecoder().decode(UploadMeta.self, from: $0) }
         var ext = (meta?.ext ?? "m4a").lowercased()
         if ext.range(of: #"^[a-z0-9]{1,5}$"#, options: .regularExpression) == nil { ext = "m4a" }
-        if known.insert(key).inserted {
+        if !(meta?.hash.map(known.contains) ?? false), known.insert(key).inserted {
+            if let h = meta?.hash { known.insert(h) }
             let audio = local.tempFile(ext)
             try FileManager.default.moveItem(at: file, to: audio)
             let t = WireTrack(key: key, title: String((meta?.title ?? "Unknown").prefix(300)), artist: String((meta?.artist ?? "Unknown artist").prefix(300)),
-                              album: meta?.album, durationMs: meta?.durationMs ?? 0, ext: ext, size: Int64(size))
+                              album: meta?.album, durationMs: meta?.durationMs ?? 0, ext: ext, size: Int64(size), hash: meta?.hash)
             do { try local.saveIncoming(t, audio: audio, art: nil) } catch { known.remove(key); try? FileManager.default.removeItem(at: audio); throw error }
             gotFiles += 1; onEvent(.activity("Receiving songs…"))
         }
         return Self.ok()
     }
 
-    private struct MergeIn: Decodable { var tracks: [WireMeta]?; var playlists: [WirePlaylist]? }
-    private struct MergeOut: Encodable { var tracks: [WireMeta]; var playlists: [WirePlaylist] }
+    private struct MergeIn: Decodable { var tracks: [WireMeta]?; var playlists: [WirePlaylist]?; var removed: [Removal]? }
+    private struct MergeOut: Encodable { var tracks: [WireMeta]; var playlists: [WirePlaylist]; var removed: [Removal]? }
     private func merge(_ r: Request) async throws -> Response {
         guard let b = try? JSONDecoder().decode(MergeIn.self, from: r.body) else { throw Fail(status: 400, message: "Bad request") }
         guard mode == .merge else { return encode(MergeOut(tracks: [], playlists: [])) }   // a "send" guest shouldn't merge
+        // songs removed on the other phone are removed here too (and the other way round, via the answer)
+        let before = await local.tracks()
+        await local.applyRemoved(SyncRules.mergeRemoved(local.removed(), b.removed ?? []).filter { SyncRules.stillRemoved($0, before) })
         let mine = Dictionary(await local.tracks().map { ($0.key, $0.meta) }, uniquingKeysWith: { a, _ in a })
         let merged = (b.tracks ?? []).compactMap { t in mine[t.key].map { SyncRules.mergeMeta($0, t) } }
         local.applyMeta(merged)
         let lists = SyncRules.mergePlaylists(local.playlists(), b.playlists ?? [])
         local.applyPlaylists(lists)
         onEvent(.activity("Merging likes, lyrics & playlists…"))
-        return encode(MergeOut(tracks: merged, playlists: lists))
+        return encode(MergeOut(tracks: merged, playlists: lists, removed: local.removed()))
     }
 }
 

@@ -86,9 +86,9 @@ struct SyncAPI: Sendable {
         return (try? d.write(to: dest)) != nil
     }
     func upload(_ t: WireTrack, file: URL) async throws {
-        struct Meta: Encodable { let title: String; let artist: String; let album: String?; let durationMs: Int64; let ext: String }
+        struct Meta: Encodable { let title: String; let artist: String; let album: String?; let durationMs: Int64; let ext: String; let hash: String? }
         var r = request("file/\(t.key)", "PUT", timeout: 120)
-        let meta = try JSONEncoder().encode(Meta(title: t.title, artist: t.artist, album: t.album, durationMs: t.durationMs, ext: t.ext))
+        let meta = try JSONEncoder().encode(Meta(title: t.title, artist: t.artist, album: t.album, durationMs: t.durationMs, ext: t.ext, hash: t.hash))
         r.setValue(meta.base64EncodedString(), forHTTPHeaderField: "X-Pulse-Meta")
         r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let (d, res) = try await Self.session.upload(for: r, fromFile: file)
@@ -102,9 +102,9 @@ struct SyncAPI: Sendable {
         let (d, res) = try await Self.session.upload(for: r, from: data)
         _ = try check(d, res)
     }
-    func merge(tracks: [WireMeta], playlists: [WirePlaylist]) async throws -> MergeResult {
-        struct Body: Encodable { let tracks: [WireMeta]; let playlists: [WirePlaylist] }
-        return try await post("merge", Body(tracks: tracks, playlists: playlists), timeout: 120, as: MergeResult.self)
+    func merge(tracks: [WireMeta], playlists: [WirePlaylist], removed: [Removal] = []) async throws -> MergeResult {
+        struct Body: Encodable { let tracks: [WireMeta]; let playlists: [WirePlaylist]; let removed: [Removal] }
+        return try await post("merge", Body(tracks: tracks, playlists: playlists, removed: removed), timeout: 120, as: MergeResult.self)
     }
 
     /// Tells a hosting phone the session is over (it shows the result and closes).

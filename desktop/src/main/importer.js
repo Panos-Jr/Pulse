@@ -60,7 +60,8 @@ class Importer extends EventEmitter {
 
   async addFiles(files, origin, quiet) {
     const known = this.store.knownPaths();
-    const fresh = [...new Set(files)].filter((f) => !known.has(norm(f)) && !IGNORE.test(f));
+    const ignored = new Set(this.store.data.ignoredPaths || []);   // songs you removed: a rescan leaves them out
+    const fresh = [...new Set(files)].filter((f) => !known.has(norm(f)) && !ignored.has(norm(f)) && !IGNORE.test(f));
     const added = [];
     for (let i = 0; i < fresh.length; i++) {
       if (!quiet) this.setStatus(`Importing ${i + 1} / ${fresh.length}`);
@@ -85,6 +86,9 @@ class Importer extends EventEmitter {
           if (!norm(path.resolve(p)).startsWith(musicDir) && !folders.includes(p)) this.store.setSettings({ watchFolders: [...folders, p] });
         } else if (P.isAudio(p)) files.push(p);
       }
+      // importing a file by hand brings it back even if you removed it before
+      const picked = new Set(files.map(norm));
+      if ((this.store.data.ignoredPaths || []).some((p) => picked.has(p))) this.store.data.ignoredPaths = this.store.data.ignoredPaths.filter((p) => !picked.has(p));
       return this.addFiles(files, 'import');
     });
   }

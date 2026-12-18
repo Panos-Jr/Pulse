@@ -4,7 +4,7 @@ import { fmt } from './lrc.js';
 import {
   A, bump, call, api, player, usePosition, viewTracks, playlist, go, openMenu, closeAll, toast, ask, playIds,
   addDownload, newPlaylist, addToPlaylist, removeTracks, toggleLike, trackMenu, findLyrics, setLyricsOffset,
-  currentLineIndex, saveSettings, editTrack, EQ_PRESETS, changeArt, findMissingArt,
+  currentLineIndex, saveSettings, editTrack, EQ_PRESETS, changeArt, findMissingArt, findDuplicates,
 } from './core.js';
 import { EQ_FREQS } from './player.js';
 
@@ -326,6 +326,7 @@ export function SettingsView() {
     <${Row} title="Add music in bulk" sub="Copy files into the music folder (they appear automatically), or import from anywhere. Imported files stay where they are."><button class="btn" onClick=${() => call('import:files')}>Import files…</button><button class="btn" onClick=${() => call('import:folder')}>Import folder…</button></${Row}>
     ${s.watchFolders?.length > 0 && html`<${Row} title="Watched folders" sub="Rescanned for new music"><div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">${s.watchFolders.map((f) => html`<div style="display:flex;gap:6px;align-items:center"><span class="dim ellipsis" style="max-width:360px;font-size:12px">${f}</span><button class="iconbtn" title="Stop watching" onClick=${() => call('import:forgetFolder', f)}><${Icon} n="close" size="16" /></button></div>`)}</div></${Row}>`}
     <${Row} title="Rescan" sub="Find new files and drop songs whose files were deleted"><button class="btn" onClick=${async () => { const r = await call('import:rescan'); toast(`${r.added ? `Added ${r.added}` : 'No new songs'}${r.removed ? `, removed ${r.removed} missing` : ''}`); }}><${Icon} n="refresh" size="18" />Rescan now</button></${Row}>
+    <${Row} title="Duplicates" sub="Songs that are in your library twice (also copies made by earlier versions of sync)"><button class="btn" onClick=${() => findDuplicates()}><${Icon} n="copy" size="18" />Find duplicates</button></${Row}>
     <h3 style="margin-top:28px">Phone sync</h3>
     <${SyncSection} />
     <h3 style="margin-top:28px">Lyrics</h3>
@@ -607,8 +608,19 @@ export function Dialog() {
             <img src=${r.thumb || r.url} loading="lazy" /><span class="ellipsis">${r.album || r.title}</span><span class="dim ellipsis">${r.artist} · ${r.source}</span></button>`)}</div>`}
       <div class="actions"><button class="btn ghost" style="margin-right:auto" onClick=${() => done('file')}><${Icon} n="folder" size="18" />Choose an image file…</button><button class="btn ghost" onClick=${() => done(null)}>Cancel</button></div>`;
   }
+  else if (d.type === 'duplicates') {
+    const flip = (id) => { if (d.remove.has(id)) d.remove.delete(id); else d.remove.add(id); bump(); };
+    const n = d.remove.size;
+    body = html`<h3>Duplicate songs</h3><p class="dim" style="margin-top:-6px">The best copy of each (likes, lyrics, cover) is kept. Ticked songs are removed here and on your other devices.</p>
+      <div class="dupes">${d.groups.map((g) => html`<div class="dupgroup"><div class="duphead">${g.exact ? 'Same file' : 'Same song, different files'}</div>
+        ${g.ids.map((id) => { const t = A.byId.get(id); if (!t) return null; return html`<label class="duprow">
+          <input type="checkbox" checked=${d.remove.has(id)} onChange=${() => flip(id)} />
+          <${Art} t=${t} size="34" /><div class="grow" style="min-width:0"><div class="ellipsis">${t.title}</div><div class="dim ellipsis" style="font-size:12px">${t.artist}${t.album ? ` · ${t.album}` : ''} · ${fmt(t.durationMs)}${t.liked ? ' · ♥' : ''}${t.hasLyrics ? ' · lyrics' : ''}</div></div>
+          <span class="dim" style="font-size:12px">${d.remove.has(id) ? 'Remove' : 'Keep'}</span></label>`; })}</div>`)}</div>
+      <div class="actions"><button class="btn ghost" onClick=${() => done(null)}>Cancel</button><button class="btn primary danger" disabled=${!n} onClick=${() => done([...d.remove])}>Remove ${n} song${n === 1 ? '' : 's'}</button></div>`;
+  }
   return html`<div class="scrim" onMouseDown=${(e) => e.target === e.currentTarget && done(d.type === 'confirm' ? false : null)} onKeyDown=${key}>
-    <div class=${`dialog ${d.type === 'edit' || d.type === 'artwork' ? 'wide' : ''}`}>${body}</div></div>`;
+    <div class=${`dialog ${d.type === 'edit' || d.type === 'artwork' || d.type === 'duplicates' ? 'wide' : ''}`}>${body}</div></div>`;
 }
 
 // ── Command palette (Ctrl+K) ──────────────────────────────────
@@ -624,6 +636,7 @@ export function Palette() {
     ['Import folder…', 'folder', () => call('import:folder')], ['Import files…', 'import', () => call('import:files')],
     ['Find all missing lyrics', 'lyrics', () => { call('lyrics:fetchAll', true); toast('Finding lyrics in the background'); }],
     ['Find all missing artwork', 'image', () => findMissingArt()],
+    ['Find duplicate songs', 'copy', () => findDuplicates()],
     ['Change cover art of this song', 'image', () => player.current && changeArt(player.current)],
     ['Open music folder', 'folder', () => call('open:musicDir')], ['Liked songs', 'heart', () => go({ name: 'liked' })],
     ['Insights', 'sparkle', () => go({ name: 'insights' })], ['Settings', 'settings', () => go({ name: 'settings' })],

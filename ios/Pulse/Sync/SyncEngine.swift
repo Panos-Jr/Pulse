@@ -13,6 +13,12 @@ protocol SyncLocal: AnyObject {
     func applyPlaylists(_ merged: [WirePlaylist])
     /// Sets the cover of a song that's already here (a newer cover from the other side); artAt is when it was chosen.
     func attachArt(_ key: String, art: URL, artAt: Int64)
+    /// Songs removed here or learned from other devices (still in force).
+    func removed() -> [Removal]
+    /// Replaces the removal list with this merged one and removes the songs it names (unless ours was added after).
+    func applyRemoved(_ all: [Removal]) async
+    /// The same file is known on the other side by another key: use theirs from now on.
+    func adoptKey(_ mine: String, _ theirs: String)
 }
 
 struct SyncProgress: Equatable { var phase: String; var done = 0; var total = 0 }
@@ -41,10 +47,26 @@ struct SyncEngine {
     func run(receiveOnly: Bool = false, progress: (SyncProgress) -> Void = { _ in }) async throws -> SyncResult {
         progress(SyncProgress(phase: "Comparing libraries"))
         let remote = try await api.manifest()
-        let mine = await local.tracks()
-        let myKeys = Set(mine.map(\.key)), theirKeys = Set(remote.tracks.map(\.key))
-        let toGet = remote.tracks.filter { !myKeys.contains($0.key) }
-        let toSend = receiveOnly ? [] : mine.filter { !theirKeys.contains($0.key) }
+        // 1. songs removed on either side stay removed (a removal made before a copy was added again doesn't count)
+        if !receiveOnly {
+            let removals = SyncRules.mergeRemoved(local.removed(), remote.removed ?? []).filter { SyncRules.stillRemoved($0, remote.tracks) }
+            await local.applyRemoved(removals)
+        }
+        // 2. the same file under different keys (e.g. after a reinstall): one song, using the other side's key
+        var mine = await local.tracks()
+        var theirByHash: [String: WireTrack] = [:]
+        for t in remote.tracks { if let h = t.hash, theirByHash[h] == nil { theirByHash[h] = t } }
+        let theirKeys = Set(remote.tracks.map(\.key))
+        var adopted = false
+        for m in mine {
+            guard let h = m.hash, let r = theirByHash[h], !theirKeys.contains(m.key), r.key != m.key, !mine.contains(where: { $0.key == r.key }) else { continue }
+            local.adoptKey(m.key, r.key); adopted = true
+        }
+        if adopted { mine = await local.tracks() }
+        let gone = receiveOnly ? Set<String>() : Set(local.removed().map(\.key))
+        let myKeys = Set(mine.map(\.key)), myHashes = Set(mine.compactMap(\.hash)), theirHashes = Set(theirByHash.keys)
+        let toGet = remote.tracks.filter { !myKeys.contains($0.key) && !($0.hash.map(myHashes.contains) ?? false) && !gone.contains($0.key) }
+        let toSend = receiveOnly ? [] : mine.filter { !theirKeys.contains($0.key) && !($0.hash.map(theirHashes.contains) ?? false) && !gone.contains($0.key) }
         let total = toGet.count + toSend.count
         var done = 0, got = 0, sent = 0, failed = 0
 
@@ -98,7 +120,8 @@ struct SyncEngine {
                               failed: failed, computer: remote.name ?? "the other phone")
         }
         progress(SyncProgress(phase: "Merging likes, lyrics & playlists", done: done, total: total))
-        let merged = try await api.merge(tracks: await local.tracks().map(\.meta), playlists: local.playlists())
+        let merged = try await api.merge(tracks: await local.tracks().map(\.meta), playlists: local.playlists(), removed: local.removed())
+        if let r = merged.removed { await local.applyRemoved(r) }
         local.applyMeta(merged.tracks)
         local.applyPlaylists(merged.playlists)
         return SyncResult(received: got, sent: sent, playlists: merged.playlists.filter { $0.deletedAt == nil }.count,
@@ -130,13 +153,29 @@ final class IOSSyncLocal: SyncLocal {
     private func track(forKey k: String) -> Track? { library.tracks.first { $0.syncKey == k } }
 
     func tracks() async -> [WireTrack] {
-        await keyed().map { k, t in
+        var out: [WireTrack] = []
+        for (k, t) in await keyed() {
             let size = (try? FileManager.default.attributesOfItem(atPath: library.url(of: t).path)[.size] as? Int64) ?? 0
-            return WireTrack(key: k, title: t.title, artist: t.artist, album: t.album, durationMs: t.durationMs,
-                             ext: (t.file as NSString).pathExtension.lowercased(), size: size, hasArt: t.art != nil,
-                             liked: t.liked, likedAt: t.likedAt, plays: t.plays, lyricsSynced: t.lyricsSynced, lyricsPlain: t.lyricsPlain,
-                             lyricsOffsetMs: t.lyricsOffsetMs, lyricsAt: t.lyricsAt, artAt: t.artAt ?? 0)
+            let hash = await library.contentHash(of: t)
+            out.append(WireTrack(key: k, title: t.title, artist: t.artist, album: t.album, durationMs: t.durationMs,
+                                 ext: (t.file as NSString).pathExtension.lowercased(), size: size, hasArt: t.art != nil,
+                                 liked: t.liked, likedAt: t.likedAt, plays: t.plays, lyricsSynced: t.lyricsSynced, lyricsPlain: t.lyricsPlain,
+                                 lyricsOffsetMs: t.lyricsOffsetMs, lyricsAt: t.lyricsAt, artAt: t.artAt ?? 0, hash: hash, addedAt: t.addedAt))
         }
+        return out
+    }
+    func removed() -> [Removal] {
+        let copies = library.tracks.compactMap { t in t.syncKey.map { WireTrack(key: $0, title: "", artist: "", ext: "", addedAt: t.addedAt) } }
+        return library.removed.filter { SyncRules.stillRemoved($0, copies) }
+    }
+    func applyRemoved(_ all: [Removal]) async {
+        let keep = all.filter { r in track(forKey: r.key).map { $0.addedAt <= r.at } ?? true }
+        let gone = Set(keep.compactMap { track(forKey: $0.key)?.id })
+        library.setRemoved(keep)
+        if !gone.isEmpty { library.remove(gone, record: false) }
+    }
+    func adoptKey(_ mine: String, _ theirs: String) {
+        if let t = track(forKey: mine) { library.setSyncKey(t.id, theirs) }
     }
     func playlists() -> [WirePlaylist] {
         library.playlists.map { p in
@@ -153,10 +192,12 @@ final class IOSSyncLocal: SyncLocal {
         FileManager.default.temporaryDirectory.appendingPathComponent("sync-\(UUID().uuidString).\(ext)")
     }
     func saveIncoming(_ t: WireTrack, audio: URL, art: URL?) throws {
+        let id = SyncRules.idForKey(t.key)
+        if library.track(id) != nil || track(forKey: t.key) != nil { return }   // already here (a retried transfer): never a second copy
+        library.forgetRemoval(t.key)   // received on purpose, so it's no longer "removed"
         let ext = t.ext.isEmpty ? "m4a" : t.ext
         let name = library.uniqueFileName(artist: t.artist, title: t.title, ext: ext)
         try FileManager.default.moveItem(at: audio, to: library.musicDir.appendingPathComponent(name))
-        let id = SyncRules.idForKey(t.key)
         var artName: String?
         if let art {
             let a = "\(id).jpg"
@@ -167,7 +208,7 @@ final class IOSSyncLocal: SyncLocal {
                              origin: .synced, lyricsSynced: t.lyricsSynced, lyricsPlain: t.lyricsPlain,
                              lyricsState: (t.lyricsSynced ?? t.lyricsPlain) != nil ? .found : .notFetched,
                              lyricsAt: t.lyricsAt, lyricsOffsetMs: t.lyricsOffsetMs, liked: t.liked, likedAt: t.likedAt,
-                             plays: t.plays, syncKey: t.key, artAt: t.artAt))
+                             plays: t.plays, syncKey: t.key, artAt: t.artAt, contentHash: t.hash, hashSize: t.hash != nil ? t.size : nil))
         library.writeLrc(id)
     }
     func attachArt(_ key: String, art: URL, artAt: Int64) {

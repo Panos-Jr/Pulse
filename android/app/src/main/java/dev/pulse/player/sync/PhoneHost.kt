@@ -165,13 +165,13 @@ class PhoneHost(
     }
 
     private var shared: Set<String>? = null
-    private val known = HashSet<String>()   // keys this phone has (filled by manifest, grows with uploads)
+    private val known = HashSet<String>()   // keys and content hashes this phone has (filled by manifest, grows with uploads)
     private fun allowed(key: String) = mode == Mode.MERGE || (shared?.contains(key) == true)
 
     private fun manifest(): JSONObject = runBlocking {
         var tracks = local.tracks()
         var lists = local.playlists()
-        known.clear(); tracks.mapTo(known) { it.key }
+        known.clear(); tracks.forEach { known += it.key; it.hash?.let(known::add) }
         if (mode == Mode.SEND) {
             val sel = selection ?: Selection(emptySet(), emptySet())
             lists = lists.filter { it.id in sel.playlistIds && it.deletedAt == null }
@@ -184,6 +184,7 @@ class PhoneHost(
         onEvent(Event.Activity("Comparing libraries…"))
         JSONObject().put("name", name).put("protocol", 1)
             .put("tracks", JSONArray(tracks.map { it.toJson() })).put("playlists", JSONArray(lists.map { it.toJson() }))
+            .apply { if (mode == Mode.MERGE) put("removed", JSONArray(local.removed().map { it.toJson() })) }
     }
 
     private fun receiveFile(r: Req, out: OutputStream, key: String?) {
@@ -197,7 +198,8 @@ class PhoneHost(
             if (tmp.length() != r.length) throw HttpFail(400, "Upload was cut off")
             val t = WireTrack(key = key, title = meta.optString("title", "Unknown").take(300), artist = meta.optString("artist", "Unknown artist").take(300),
                 album = meta.str("album"), durationMs = meta.optLong("durationMs"), ext = ext, size = tmp.length())
-            if (known.add(key)) runBlocking { local.saveIncoming(t, tmp, null) }
+            val hash = meta.str("hash")
+            if (hash == null || hash !in known) { if (known.add(key)) runBlocking { local.saveIncoming(t.copy(hash = hash), tmp, null); hash?.let(known::add) } }
             gotFiles++; onEvent(Event.Activity("Receiving songs…"))
         } finally { tmp.delete() }
         send(out, 200, JSONObject().put("ok", true))
@@ -221,14 +223,19 @@ class PhoneHost(
             return send(out, 200, JSONObject().put("tracks", JSONArray()).put("playlists", JSONArray()))
         }
         val result = runBlocking {
+            // songs removed on the other phone are removed here too (and the other way round, via the answer)
+            val theirRemoved = Removal.list(b.optJSONArray("removed"))
+            val before = local.tracks()
+            local.applyRemoved(SyncRules.mergeRemoved(local.removed(), theirRemoved).filter { SyncRules.stillRemoved(it, before) })
             val mine = local.tracks().associateBy { it.key }
             val merged = theirs.mapNotNull { t -> mine[t.key]?.let { SyncRules.mergeMeta(it, t) } }
             local.applyMeta(merged)
             val lists = SyncRules.mergePlaylists(local.playlists(), theirLists)
             local.applyPlaylists(lists)
-            merged to lists
+            Triple(merged, lists, local.removed())
         }
         onEvent(Event.Activity("Merging likes, lyrics & playlists…"))
-        send(out, 200, JSONObject().put("tracks", JSONArray(result.first.map { it.toJson() })).put("playlists", JSONArray(result.second.map { it.toJson() })))
+        send(out, 200, JSONObject().put("tracks", JSONArray(result.first.map { it.toJson() })).put("playlists", JSONArray(result.second.map { it.toJson() }))
+            .put("removed", JSONArray(result.third.map { it.toJson() })))
     }
 }

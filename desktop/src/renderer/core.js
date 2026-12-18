@@ -223,7 +223,7 @@ export async function removeTracks(ids) {
   const sample = A.byId.get(ids[0]);
   const ok = await ask({
     type: 'confirm', title: ids.length === 1 ? `Remove “${sample?.title}”?` : `Remove ${ids.length} songs?`,
-    text: 'Songs Pulse downloaded are moved to the trash. Imported songs are only removed from the library; your files stay where they are.',
+    text: 'Songs in your Pulse folder are moved to the trash. Imported songs are only removed from the library; your files stay where they are. Your phone removes them too on its next sync, so they don\'t come back.',
     ok: 'Remove', danger: true,
   });
   if (ok) { await call('tracks:remove', ids); A.sel = new Set(); toast(`Removed ${ids.length} song${ids.length === 1 ? '' : 's'}`); }
@@ -243,6 +243,16 @@ export async function changeArt(id) {
     if (choice === 'file') { if (await call('art:file', id)) toast('Cover art updated'); }
     else { await call('art:apply', id, choice.url); toast('Cover art updated'); }
   } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error'); }
+}
+/** Duplicate songs: same file twice, or same title, artist and length. The best copy of each is kept. */
+export async function findDuplicates() {
+  const groups = await call('tracks:duplicates');
+  if (!groups.length) return toast('No duplicate songs found');
+  const remove = new Set(groups.flatMap((g) => g.ids.slice(1)));
+  const ids = await ask({ type: 'duplicates', groups, remove });
+  if (!ids?.length) return;
+  await call('tracks:remove', ids);
+  toast(`Removed ${ids.length} duplicate${ids.length === 1 ? '' : 's'}`);
 }
 export function findMissingArt() { call('art:findMissing'); toast('Finding artwork in the background'); }
 
@@ -287,6 +297,7 @@ export function trackMenu(ids, { inPlaylist } = {}) {
   } else {
     items.push({ label: `Find lyrics for ${ids.length} songs`, icon: 'lyrics', onClick: () => { call('lyrics:fetchAll', false); toast('Finding lyrics in the background'); } });
     items.push({ label: 'Find missing artwork', icon: 'image', onClick: findMissingArt });
+    items.push({ label: 'Find duplicates', icon: 'copy', onClick: findDuplicates });
   }
   items.push({ sep: true });
   if (inPlaylist) items.push({ label: 'Remove from this playlist', icon: 'minus', onClick: () => call('playlist:update', inPlaylist.id, { trackIds: inPlaylist.trackIds.filter((x) => !ids.includes(x)) }) });

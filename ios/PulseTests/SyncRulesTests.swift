@@ -50,6 +50,13 @@ final class SyncRulesTests: XCTestCase {
     }
 
     /// Same vector as desktop test/syncserver.test.js: the hub and the phone must compute identical ids and proofs.
+    func testRemovalsMergeAndStopCountingOnceAddedAgain() {
+        let m = SyncRules.mergeRemoved([Removal(key: "a", at: 5), Removal(key: "b", at: 9)], [Removal(key: "a", at: 7), Removal(key: "", at: 1), Removal(key: "c", at: 0)])
+        XCTAssertEqual(m, [Removal(key: "b", at: 9), Removal(key: "a", at: 7)])
+        XCTAssertTrue(SyncRules.stillRemoved(Removal(key: "a", at: 7), [WireTrack(key: "a", title: "", artist: "", ext: "", addedAt: 6)]))
+        XCTAssertFalse(SyncRules.stillRemoved(Removal(key: "a", at: 7), [WireTrack(key: "a", title: "", artist: "", ext: "", addedAt: 8)]))
+    }
+
     func testVerifyVectorMatchesDesktop() {
         XCTAssertEqual(SyncRules.deviceId(token: "abc"), "dfe7a23fefeea519e9bbfdd1a6be94c4")
         XCTAssertEqual(SyncRules.verifyProof(token: "abc", nonce: "0123456789abcdef"), "3ac216744eef962ee6f5c24decb5881b74d87fa3f64736ea4e27f4b6485bf7f9")

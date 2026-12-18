@@ -11,6 +11,10 @@ data class WireTrack(
     val lyricsSynced: String? = null, val lyricsPlain: String? = null, val lyricsOffsetMs: Long = 0, val lyricsAt: Long = 0,
     /** When the cover was last changed by hand or found online (0 = never); the newest cover wins in a sync. */
     val artAt: Long = 0,
+    /** Content fingerprint of the file, so the same file matches on every device whatever its key (null from old versions). */
+    val hash: String? = null,
+    /** When this device got the song; a removal made before that no longer applies to it. */
+    val addedAt: Long = 0,
 ) {
     fun toJson() = JSONObject().apply {
         put("key", key); put("title", title); put("artist", artist); put("album", album ?: JSONObject.NULL)
@@ -18,6 +22,7 @@ data class WireTrack(
         put("liked", liked); put("likedAt", likedAt); put("plays", plays)
         put("lyricsSynced", lyricsSynced ?: JSONObject.NULL); put("lyricsPlain", lyricsPlain ?: JSONObject.NULL)
         put("lyricsOffsetMs", lyricsOffsetMs); put("lyricsAt", lyricsAt); put("artAt", artAt)
+        put("hash", hash ?: JSONObject.NULL); put("addedAt", addedAt)
     }
     companion object {
         fun from(o: JSONObject) = WireTrack(
@@ -26,6 +31,7 @@ data class WireTrack(
             hasArt = o.optBoolean("hasArt"), liked = o.optBoolean("liked"), likedAt = o.optLong("likedAt"), plays = o.optInt("plays"),
             lyricsSynced = o.str("lyricsSynced"), lyricsPlain = o.str("lyricsPlain"),
             lyricsOffsetMs = o.optLong("lyricsOffsetMs"), lyricsAt = o.optLong("lyricsAt"), artAt = o.optLong("artAt"),
+            hash = o.str("hash"), addedAt = o.optLong("addedAt"),
         )
     }
 }
@@ -65,9 +71,23 @@ data class Endpoint(val host: String, val port: Int, val kind: String? = null, v
     }
 }
 
-data class Manifest(val name: String, val tracks: List<WireTrack>, val playlists: List<WirePlaylist>, val addresses: List<Endpoint> = emptyList()) {
+/** A song removed on some device at a time; every device keeps the list so the song doesn't come back. */
+data class Removal(val key: String, val at: Long) {
+    fun toJson(): JSONObject = JSONObject().put("key", key).put("at", at)
+    companion object {
+        fun from(o: JSONObject) = Removal(o.optString("key"), o.optLong("at"))
+        fun list(a: JSONArray?) = a?.let { (0 until it.length()).mapNotNull { i -> a.optJSONObject(i)?.let(::from) } } ?: emptyList()
+    }
+}
+
+data class Manifest(
+    val name: String, val tracks: List<WireTrack>, val playlists: List<WirePlaylist>, val addresses: List<Endpoint> = emptyList(),
+    /** null: the other side is an older version that doesn't pass removals on. */
+    val removed: List<Removal>? = null,
+) {
     companion object {
         fun from(o: JSONObject) = Manifest(
+            removed = if (o.has("removed")) Removal.list(o.optJSONArray("removed")) else null,
             addresses = o.optJSONArray("addresses")?.let { a -> (0 until a.length()).map { Endpoint.from(a.getJSONObject(it)) } } ?: emptyList(),
             name = o.str("name") ?: "Computer",
             tracks = o.optJSONArray("tracks")?.let { a -> (0 until a.length()).map { WireTrack.from(a.getJSONObject(it)) } } ?: emptyList(),

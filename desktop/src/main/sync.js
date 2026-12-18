@@ -28,9 +28,11 @@ const PROTOCOL = 1;
 
 class SyncServer extends EventEmitter {
   /** remote (optional): {add(text, opts), jobs(), search(q, source)} — lets a phone use this computer's downloader. */
-  constructor({ store, artDir, tmpDir, version = '1.0.0', remote = null, name = null }) {
+  constructor({ store, artDir, tmpDir, version = '1.0.0', remote = null, name = null, remove = null }) {
     super();
     Object.assign(this, { store, artDir, tmpDir, version, remote, fixedName: name });
+    this.removeTracks = remove || ((ids) => store.remove(ids));   // main.js passes one that also deletes Pulse's own files
+    this.incoming = new Set();   // keys being received right now: a retried upload must not save the song twice
     this.server = null; this.port = null; this.pairing = null; this.bonjour = null; this.active = new Map();
     fs.mkdirSync(tmpDir, { recursive: true });
   }
@@ -180,18 +182,42 @@ class SyncServer extends EventEmitter {
     if (key) this.store.patch(t.id, { syncKey: key });   // cached: hashing happens once per file
     return key;
   }
+  /** Content fingerprint of the file itself, so the same file matches on every device whatever its key. Cached until the file changes. */
+  hashOf(t) {
+    if (!t.path) return null;
+    let st; try { st = fs.statSync(t.path); } catch { return null; }
+    const sig = `${st.size}:${Math.round(st.mtimeMs)}`;
+    if (t.hash && t.hashSig === sig) return t.hash;
+    let hash = null; try { hash = S.contentKey(t.path); } catch { return null; }
+    this.store.patch(t.id, { hash, hashSig: sig });
+    return hash;
+  }
+  /** key → track (first copy wins); this.hashes: content hash → track. */
   byKey() {
-    const m = new Map();
-    for (const t of Object.values(this.store.tracks)) { if (!t.path || !fs.existsSync(t.path)) continue; const k = this.keyOf(t); if (k && !m.has(k)) m.set(k, t); }
+    const m = new Map(); const h = new Map();
+    for (const t of Object.values(this.store.tracks)) {
+      if (!t.path || !fs.existsSync(t.path)) continue;
+      const k = this.keyOf(t); if (k && !m.has(k)) m.set(k, t);
+      const x = this.hashOf(t); if (x && !h.has(x)) h.set(x, t);
+    }
+    this.hashes = h;
     return m;
   }
+  /** The song a key (or, failing that, a content hash) refers to. */
+  find(map, key, hash) { return map.get(key) || (hash && this.hashes?.get(hash)) || null; }
   wireTrack(key, t) {
     let size = 0; try { size = fs.statSync(t.path).size; } catch {}
     return {
-      key, title: t.title, artist: t.artist, album: t.album || null, durationMs: t.durationMs || 0, ext: P.ext(t.path), size, hasArt: !!t.art, artAt: t.artAt || 0,
+      key, hash: this.hashOf(t), addedAt: t.addedAt || 0,
+      title: t.title, artist: t.artist, album: t.album || null, durationMs: t.durationMs || 0, ext: P.ext(t.path), size, hasArt: !!t.art, artAt: t.artAt || 0,
       liked: !!t.liked, likedAt: t.likedAt || 0, plays: t.plays || 0,
       lyricsSynced: t.lyricsSynced || null, lyricsPlain: t.lyricsPlain || null, lyricsOffsetMs: t.lyricsOffsetMs || 0, lyricsAt: t.lyricsAt || 0,
     };
+  }
+  /** Songs removed on any device; a removal stops counting once this computer has a copy added after it. */
+  removedList(map) {
+    const copies = [...map.entries()].map(([key, t]) => ({ key, addedAt: t.addedAt || 0 }));
+    return S.mergeRemoved(this.store.data.removedSongs || []).filter((r) => S.stillRemoved(r, copies));
   }
   wirePlaylists(map) {
     const idToKey = new Map([...map.entries()].map(([k, t]) => [t.id, k]));
@@ -201,7 +227,7 @@ class SyncServer extends EventEmitter {
   }
   manifest() {
     const map = this.byKey();
-    return { name: this.name, protocol: PROTOCOL, addresses: this.reachable(), tracks: [...map.entries()].map(([k, t]) => this.wireTrack(k, t)), playlists: this.wirePlaylists(map) };
+    return { name: this.name, protocol: PROTOCOL, addresses: this.reachable(), tracks: [...map.entries()].map(([k, t]) => this.wireTrack(k, t)), playlists: this.wirePlaylists(map), removed: this.removedList(map) };
   }
 
   async sendFile(res, key, field) {
@@ -217,8 +243,12 @@ class SyncServer extends EventEmitter {
     if (!key || !/^[\w-]{3,120}$/.test(key)) return this.fail(res, 400, 'Bad key');
     let meta = {};
     try { meta = JSON.parse(Buffer.from(req.headers['x-pulse-meta'] || '', 'base64').toString('utf8') || '{}'); } catch {}
-    const have = this.byKey().get(key);
-    if (have) { req.resume(); return this.send(res, 200, { ok: true, already: true }); }
+    const have = this.find(this.byKey(), key, typeof meta.hash === 'string' ? meta.hash : null);
+    if (have || this.incoming.has(key)) { req.resume(); return this.send(res, 200, { ok: true, already: true }); }
+    this.incoming.add(key);
+    try { return await this.saveFile(req, res, key, meta); } finally { this.incoming.delete(key); }
+  }
+  async saveFile(req, res, key, meta) {
     const ext = /^[a-z0-9]{1,5}$/i.test(meta.ext || '') ? meta.ext.toLowerCase() : 'm4a';
     if (!P.isAudio(`x.${ext}`)) { req.resume(); return this.fail(res, 400, 'Not an audio file'); }
     const tmp = path.join(this.tmpDir, `${key}.${ext}.part`);
@@ -232,11 +262,17 @@ class SyncServer extends EventEmitter {
       durationMs: +meta.durationMs || 0, addedAt: Date.now(), lyricsState: 0,
     });
     try { await fsp.rename(tmp, dest); } catch { await fsp.copyFile(tmp, dest); await fsp.rm(tmp, { force: true }); }
+    this.forgetRemoval(key);   // sent again on purpose (re-added after it was removed)
     this.emit('received', id);
     return this.send(res, 200, { ok: true });
   }
 
   /** A phone sends cover art: for a song it just uploaded, or a cover it changed (X-Pulse-Art-At = when). */
+  forgetRemoval(key) {
+    const list = this.store.data.removedSongs || [];
+    if (list.some((r) => r.key === key)) { this.store.data.removedSongs = list.filter((r) => r.key !== key); this.store.save(); }
+  }
+
   async receiveArt(req, res, key) {
     const t = this.byKey().get(key);
     if (!t) { req.resume(); return this.fail(res, 404, 'Unknown song'); }
@@ -258,10 +294,13 @@ class SyncServer extends EventEmitter {
   /** The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */
   async merge(req, res, dev) {
     const body = await this.json(req);
-    const map = this.byKey();
+    let map = this.byKey();
+    // songs removed on the phone (or on another computer it synced with) are removed here too
+    const removed = await this.applyRemoved(map, body.removed || []);
+    if (removed.length) map = this.byKey();
     const out = [];
     for (const r of body.tracks || []) {
-      const t = map.get(r.key);
+      const t = this.find(map, r.key, r.hash);
       if (!t) continue;
       const m = S.mergeMeta(this.wireTrack(r.key, t), r);
       const patch = { liked: m.liked, likedAt: m.likedAt, plays: m.plays, lyricsSynced: m.lyricsSynced, lyricsPlain: m.lyricsPlain, lyricsOffsetMs: m.lyricsOffsetMs, lyricsAt: m.lyricsAt };
@@ -273,9 +312,9 @@ class SyncServer extends EventEmitter {
     this.applyPlaylists(merged, map);
     const devices = (this.store.settings.syncDevices || []).map((d) => (d.id === dev.id ? { ...d, lastSync: Date.now() } : d));
     this.store.setSettings({ syncDevices: devices });
-    this.emit('synced', { device: dev.name, tracks: out.length, playlists: merged.filter((p) => !p.deletedAt).length });
+    this.emit('synced', { device: dev.name, tracks: out.length, playlists: merged.filter((p) => !p.deletedAt).length, removed: removed.length });
     this.changed();
-    return this.send(res, 200, { tracks: out, playlists: merged });
+    return this.send(res, 200, { tracks: out, playlists: merged, removed: this.removedList(map) });
   }
 
   // ── Remote downloads: the iPhone can't run yt-dlp, so it asks this computer to ──
@@ -301,6 +340,22 @@ class SyncServer extends EventEmitter {
       const results = await this.remote.search(String(q).slice(0, 200), source === 'soundcloud' ? 'soundcloud' : 'youtube');
       return this.send(res, 200, { results });
     } catch (e) { return this.fail(res, 502, e.message || 'Search failed'); }
+  }
+
+  /** Merges another device's removals into ours and removes the songs they name (unless ours was added after). Returns removed ids. */
+  async applyRemoved(map, incoming) {
+    const list = S.mergeRemoved(this.store.data.removedSongs || [], Array.isArray(incoming) ? incoming : []);
+    const ids = [];
+    const keep = [];
+    for (const r of list) {
+      const t = map.get(r.key);
+      if (t && (t.addedAt || 0) > r.at) continue;   // added again after it was removed: the removal is over
+      if (t) ids.push(t.id);
+      keep.push(r);
+    }
+    this.store.data.removedSongs = keep;
+    if (ids.length) await this.removeTracks(ids, { record: false }); else this.store.save();
+    return ids;
   }
 
   applyPlaylists(merged, map) {

@@ -44,6 +44,10 @@ data class Track(
     val syncKey: String? = null,        // identity shared with the desktop app (see SyncRules)
     // v4: when the cover was last changed by you (found online or picked); sync keeps the newest cover
     @ColumnInfo(defaultValue = "0") val artAt: Long = 0,
+    // v5: fingerprint of the file's content (cached; recomputed when the size changes) so the same file
+    // matches on every device whatever its key
+    val contentHash: String? = null,
+    @ColumnInfo(defaultValue = "0") val hashSize: Long = 0,
 )
 
 /** A playlist. trackIds is newline-separated; a deleted playlist stays as a tombstone (deletedAt) so sync can pass the deletion on. */

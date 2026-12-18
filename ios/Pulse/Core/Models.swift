@@ -36,6 +36,9 @@ struct Track: Codable, Identifiable, Hashable {
     var syncKey: String? = nil
     /// When the cover was last found online or picked (ms; nil = never). Optional so libraries saved by 1.2 still load.
     var artAt: Int64? = nil
+    /// Fingerprint of the file's content (cached; recomputed when the size changes) so the same file matches on every device.
+    var contentHash: String? = nil
+    var hashSize: Int64? = nil
 
     var hasLyrics: Bool { lyricsSynced != nil || lyricsPlain != nil }
 }

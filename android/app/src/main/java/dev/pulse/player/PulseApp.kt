@@ -21,6 +21,7 @@ class PulseApp : Application() {
     val lyrics by lazy { LyricsRepository(db.tracks()) }
     val player by lazy { PlayerConnection(this, MainScope()) { id -> ioScope.launch { db.tracks().countPlay(id) } } }
     val importer by lazy { Importer(this) }
+    val removals by lazy { dev.pulse.player.library.Removals(this) }
 
     val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

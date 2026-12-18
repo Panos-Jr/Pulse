@@ -52,4 +52,17 @@ function mergePlaylists(local = [], remote = []) {
   return [...out.values()].sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0));
 }
 
-module.exports = { contentKey, isSourceKey, idForKey, mergeMeta, mergePlaylists, CHUNK };
+/**
+ * Removed songs: [{key, at}]. Every device keeps the list so a song you removed doesn't come back from
+ * another device. Newest removal per key wins; at most MAX_REMOVED are kept (newest first).
+ */
+const MAX_REMOVED = 5000;
+function mergeRemoved(a = [], b = []) {
+  const m = new Map();
+  for (const r of [...a, ...b]) if (r && typeof r.key === 'string' && r.key && r.at > 0) m.set(r.key, Math.max(m.get(r.key) || 0, r.at));
+  return [...m.entries()].map(([key, at]) => ({ key, at })).sort((x, y) => y.at - x.at).slice(0, MAX_REMOVED);
+}
+/** A removal no longer counts once that song was added again later (downloaded or received after it). */
+const stillRemoved = (r, copies) => !copies.some((t) => t && t.key === r.key && (t.addedAt || 0) > r.at);
+
+module.exports = { contentKey, isSourceKey, idForKey, mergeMeta, mergePlaylists, mergeRemoved, stillRemoved, MAX_REMOVED, CHUNK };

@@ -62,6 +62,16 @@ interface TrackDao {
     @Query("UPDATE tracks SET syncKey = :key WHERE id = :id")
     suspend fun setSyncKey(id: String, key: String)
 
+    @Query("UPDATE tracks SET contentHash = :hash, hashSize = :size WHERE id = :id")
+    suspend fun setHash(id: String, hash: String, size: Long)
+
+    @Query("SELECT * FROM tracks WHERE id = :id OR syncKey = :key LIMIT 1")
+    suspend fun byKey(id: String, key: String): Track?
+
+    /** A rescan may have picked up a file while sync was still saving it: keep only the sync's row. */
+    @Query("DELETE FROM tracks WHERE uri = :uri AND id != :keep")
+    suspend fun deleteOthersWithUri(uri: String, keep: String)
+
     @Query("UPDATE tracks SET liked = :liked, likedAt = :likedAt, plays = :plays, lyricsSynced = :synced, lyricsPlain = :plain, lyricsOffsetMs = :offset, lyricsAt = :lyricsAt, lyricsState = CASE WHEN :synced IS NOT NULL OR :plain IS NOT NULL THEN 1 ELSE lyricsState END WHERE id = :id")
     suspend fun applySynced(id: String, liked: Boolean, likedAt: Long, plays: Int, synced: String?, plain: String?, offset: Long, lyricsAt: Long)
 
@@ -88,7 +98,7 @@ interface TrackDao {
     suspend fun deleteIds(ids: List<String>)
 }
 
-@Database(entities = [Track::class, Playlist::class], version = 4, exportSchema = false)
+@Database(entities = [Track::class, Playlist::class], version = 5, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun tracks(): TrackDao
 
@@ -114,9 +124,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v4 -> v5: cached content fingerprint. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_5_SQL.forEach(db::execSQL)
+            }
+        }
+
         fun build(ctx: Context) =
             Room.databaseBuilder(ctx, AppDatabase::class.java, "pulse.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }
@@ -154,4 +171,9 @@ val MIGRATION_2_3_SQL = listOf(
 
 val MIGRATION_3_4_SQL = listOf(
     "ALTER TABLE `tracks` ADD COLUMN `artAt` INTEGER NOT NULL DEFAULT 0",
+)
+
+val MIGRATION_4_5_SQL = listOf(
+    "ALTER TABLE `tracks` ADD COLUMN `contentHash` TEXT",
+    "ALTER TABLE `tracks` ADD COLUMN `hashSize` INTEGER NOT NULL DEFAULT 0",
 )

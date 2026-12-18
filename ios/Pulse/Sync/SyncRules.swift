@@ -52,6 +52,16 @@ enum SyncRules {
                         lyricsOffsetMs: lyr.lyricsOffsetMs, lyricsAt: lyr.lyricsAt, plays: max(a.plays, b.plays))
     }
 
+    /// Removed songs: newest removal per key wins; at most maxRemoved are kept (newest first). Same as syncCore.js.
+    static let maxRemoved = 5000
+    static func mergeRemoved(_ a: [Removal], _ b: [Removal]) -> [Removal] {
+        var m: [String: Int64] = [:]
+        for r in a + b where !r.key.isEmpty && r.at > 0 { m[r.key] = max(m[r.key] ?? 0, r.at) }
+        return m.map { Removal(key: $0.key, at: $0.value) }.sorted { $0.at > $1.at || ($0.at == $1.at && $0.key < $1.key) }.prefix(maxRemoved).map { $0 }
+    }
+    /// A removal stops counting once that song was added again after it.
+    static func stillRemoved(_ r: Removal, _ copies: [WireTrack]) -> Bool { !copies.contains { $0.key == r.key && ($0.addedAt ?? 0) > r.at } }
+
     /// Newest change (edit or deletion) wins; deletions stay as tombstones.
     static func mergePlaylists(_ local: [WirePlaylist], _ remote: [WirePlaylist]) -> [WirePlaylist] {
         func stamp(_ p: WirePlaylist) -> Int64 { max(p.updatedAt, p.deletedAt ?? 0) }
@@ -81,6 +91,10 @@ struct WireTrack: Codable, Equatable {
     var lyricsAt: Int64 = 0
     /// When the cover was last changed (nil from hubs older than 1.3); the newest cover wins.
     var artAt: Int64? = nil
+    /// Content fingerprint of the file, so the same file matches on every device whatever its key (nil from old versions).
+    var hash: String? = nil
+    /// When this device got the song; a removal made before that no longer applies to it.
+    var addedAt: Int64? = nil
 
     var meta: WireMeta { WireMeta(key: key, liked: liked, likedAt: likedAt, lyricsSynced: lyricsSynced, lyricsPlain: lyricsPlain, lyricsOffsetMs: lyricsOffsetMs, lyricsAt: lyricsAt, plays: plays) }
 }
@@ -126,8 +140,11 @@ struct WirePlaylist: Codable, Equatable {
 
 /// An address the computer can be reached on (`kind`: lan, tailscale, other).
 struct RemoteAddress: Codable, Equatable, Hashable { var host: String; var port: Int; var kind: String? }
-struct Manifest: Decodable { var name: String?; var addresses: [RemoteAddress]?; var tracks: [WireTrack]; var playlists: [WirePlaylist] }
-struct MergeResult: Decodable { var tracks: [WireMeta]; var playlists: [WirePlaylist] }
+/// A song removed on some device; every device keeps the list so it doesn't come back.
+struct Removal: Codable, Equatable, Hashable { var key: String; var at: Int64 }
+/// removed is nil when the other side is an older version that doesn't pass removals on.
+struct Manifest: Decodable { var name: String?; var addresses: [RemoteAddress]?; var tracks: [WireTrack]; var playlists: [WirePlaylist]; var removed: [Removal]? }
+struct MergeResult: Decodable { var tracks: [WireMeta]; var playlists: [WirePlaylist]; var removed: [Removal]? }
 
 /// A download running on the computer.
 struct RemoteJob: Decodable, Identifiable, Equatable {

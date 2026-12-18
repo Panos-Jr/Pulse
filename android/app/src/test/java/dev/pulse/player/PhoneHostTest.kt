@@ -62,6 +62,51 @@ class PhoneHostTest {
         } finally { host.stop() }
     }
 
+    private suspend fun session(host: FakePhone, guest: FakePhone): SyncResult {
+        val h = PhoneHost(host, "Host", PhoneHost.Mode.MERGE) {}
+        val port = h.start()
+        try {
+            val (token, _) = SyncApi("127.0.0.1", port).pair(h.code, "Guest")
+            return SyncEngine(SyncApi("127.0.0.1", port, token), guest).run()
+        } finally { h.stop() }
+    }
+
+    @Test fun aRemovedSongStaysRemovedOnBothSides() = runBlocking {
+        val (a, b, k) = setup()
+        session(a, b)
+        assertTrue(k["a2"] in a.songs && k["a2"] in b.songs)
+        b.remove(k["a2"]!!)                       // removed on the guest…
+        val r = session(a, b)
+        assertEquals(0, r.received)                // …isn't sent back to it,
+        assertFalse(k["a2"] in a.songs)            // and is removed on the host too
+        a.remove(k["b1"]!!)                        // the other way round
+        session(a, b)
+        assertFalse(k["b1"] in b.songs)
+        assertEquals(setOf(k["a2"], k["b1"]), a.removedList.map { it.key }.toSet())
+        assertEquals(a.removedList.map { it.key }.toSet(), b.removedList.map { it.key }.toSet())
+    }
+
+    @Test fun aSongAddedAgainAfterItsRemovalComesBack() = runBlocking {
+        val (a, b, k) = setup()
+        b.removedList = mutableListOf(Removal(k["a1"]!!, 500))   // removed long ago; A has a copy added after (1000)
+        session(a, b)
+        assertTrue(k["a1"] in b.songs)
+        assertTrue(b.removedList.none { it.key == k["a1"] })
+    }
+
+    @Test fun theSameFileUnderAnotherKeyIsOneSong() = runBlocking {
+        val tmp = Files.createTempDirectory("p2p").toFile()
+        val a = FakePhone(File(tmp, "a")); val b = FakePhone(File(tmp, "b"))
+        val f = song(File(tmp, "src").apply { mkdirs() }, "x")
+        a.addAs("Youtube_abc", f, "Faint")          // downloaded on A
+        val hash = b.add(f, "Faint", "Artist")      // B lost the download id (reinstall) and knows it by content
+        val r = session(a, b)
+        assertEquals(0, r.received); assertEquals(0, r.sent)
+        assertEquals(setOf("Youtube_abc"), b.songs.keys)   // B uses A's key from now on
+        assertEquals(setOf("Youtube_abc"), a.songs.keys)
+        assertFalse(hash in b.songs)
+    }
+
     @Test fun sendSessionSharesOnlyTheSelection() = runBlocking {
         val (a, b, k) = setup()
         val host = PhoneHost(a, "Alex's Pixel", PhoneHost.Mode.SEND, PhoneHost.Selection(keys = setOf(k["a2"]!!), playlistIds = setOf("pl_a")))
@@ -129,5 +174,26 @@ class ComputersTest {
         assertEquals("words", SyncRules.mergeMeta(none, has).lyricsPlain); assertEquals("words", SyncRules.mergeMeta(has, none).lyricsPlain)
         val lists = SyncRules.mergePlaylists(listOf(WirePlaylist("p", "Old", listOf(), 1, 10)), listOf(WirePlaylist("p", "", listOf(), 0, 0, deletedAt = 5), WirePlaylist("q", "New", listOf(), 3, 3)))
         assertEquals(listOf("Old", "New"), lists.map { it.name }); assertNull(lists[0].deletedAt)
+    }
+}
+
+class DuplicatesTest {
+    private fun t(id: String, title: String, artist: String = "Linkin Park", ms: Long = 162_000, liked: Boolean = false, lyrics: Boolean = false) =
+        dev.pulse.player.data.Track(id = id, title = title, artist = artist, durationMs = ms, artworkPath = null, liked = liked, lyricsPlain = if (lyrics) "x" else null)
+
+    @Test fun groupsCopiesAndKeepsTheBestOne() {
+        val tracks = listOf(
+            t("1", "Faint (2)"), t("2", "Faint", lyrics = true), t("3", "Faint (1)", ms = 163_000),
+            t("4", "Faint", ms = 200_000),                          // a different version (live, 3:20): not a duplicate
+            t("5", "Numb", liked = true), t("6", "Numb song copy"), // same file, different names
+        )
+        val hash = mapOf("5" to "H", "6" to "H")
+        val g = dev.pulse.player.library.Removals.group(tracks) { hash[it.id] }
+        assertEquals(2, g.size)
+        val faint = g.first { it.tracks.size == 3 }
+        assertEquals("2", faint.tracks.first().id)                 // lyrics, no " (n)"
+        assertFalse(faint.exact)
+        val numb = g.first { it.tracks.size == 2 }
+        assertTrue(numb.exact); assertEquals("5", numb.tracks.first().id)
     }
 }

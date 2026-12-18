@@ -50,6 +50,16 @@ object SyncRules {
         return out.values.sortedBy { it.createdAt }
     }
 
+    /** Removed songs: newest removal per key wins; at most MAX_REMOVED are kept (newest first). Same as syncCore.js. */
+    const val MAX_REMOVED = 5000
+    fun mergeRemoved(a: List<Removal>, b: List<Removal>): List<Removal> {
+        val m = HashMap<String, Long>()
+        for (r in a + b) if (r.key.isNotEmpty() && r.at > 0) m[r.key] = maxOf(m[r.key] ?: 0, r.at)
+        return m.map { Removal(it.key, it.value) }.sortedByDescending { it.at }.take(MAX_REMOVED)
+    }
+    /** A removal stops counting once that song was added again after it. */
+    fun stillRemoved(r: Removal, copies: List<WireTrack>) = copies.none { it.key == r.key && it.addedAt > r.at }
+
     /** Local id for a song received from the other device. */
     fun idForKey(key: String) = if (isSourceKey(key)) key else "Sync_$key"
 }
