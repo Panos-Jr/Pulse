@@ -93,6 +93,34 @@ object OutputParser {
         return SpotifyMeta(title, artist.split(",").first().trim(), duration)
     }
 
+    /** One song of a Spotify playlist or album. index: its place in the list (1-based). */
+    data class SpotifyItem(val spotifyId: String?, val title: String, val artist: String, val durationSec: Long, val index: Int)
+    data class SpotifyList(val type: String, val name: String, val tracks: List<SpotifyItem>, val maybeMore: Boolean)
+
+    /**
+     * A Spotify playlist or album from its embed page (open.spotify.com/embed/playlist/<id>): name and songs.
+     * The page has the whole album, or the first 100 songs of a playlist. Null if the page changed. Same as parse.js.
+     */
+    fun parseSpotifyList(html: String): SpotifyList? = runCatching {
+        val json = Regex("""<script id="__NEXT_DATA__" type="application/json">([\s\S]*?)</script>""").find(html)?.groupValues?.get(1) ?: return null
+        val e = org.json.JSONObject(json).getJSONObject("props").getJSONObject("pageProps").getJSONObject("state")
+            .getJSONObject("data").getJSONObject("entity")
+        val type = e.optString("type")
+        if (type != "playlist" && type != "album") return null
+        val list = e.optJSONArray("trackList") ?: return null
+        val tracks = (0 until list.length()).mapNotNull { i -> list.optJSONObject(i) }
+            .filter { it.optString("title").isNotBlank() && it.optString("entityType", "track") == "track" }
+            .mapIndexed { i, t ->
+                SpotifyItem(
+                    spotifyId = t.optString("uri").substringAfterLast(':').ifBlank { null },
+                    title = t.optString("title").trim(),
+                    artist = t.optString("subtitle").replace('\u00a0', ' ').split(",").first().trim(),
+                    durationSec = Math.round(t.optLong("duration") / 1000.0), index = i + 1,
+                )
+            }
+        SpotifyList(type, e.optString("name").ifBlank { e.optString("title", "Spotify playlist") }.trim(), tracks, type == "playlist" && tracks.size >= 100)
+    }.getOrNull()
+
     fun decodeEntities(s: String): String = s
         .replace(Regex("&#(\\d+);")) { it.groupValues[1].toInt().toChar().toString() }
         .replace(Regex("&#x([0-9a-fA-F]+);")) { it.groupValues[1].toInt(16).toChar().toString() }

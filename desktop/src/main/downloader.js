@@ -24,7 +24,7 @@ class Downloader extends EventEmitter {
   }
 
   publicJobs() {
-    return this.jobs.map(({ child, source, archive, newIds, ...j }) => j);
+    return this.jobs.map(({ child, source, archive, newIds, lastKey, ...j }) => j);
   }
   changed() { this.emit('jobs', this.publicJobs()); }
 
@@ -72,15 +72,25 @@ class Downloader extends EventEmitter {
     j.state = 'running'; j.status = 'Preparing'; this.changed();
     try { await this.engine.ready(); } catch (e) { return this.fail(j, `Download engine unavailable: ${e.message}`); }
 
+    // spotify.link/… short links: find out where they point first
+    if (/^https?:\/\/spotify\.link\//.test(j.url)) {
+      const r = await net.fetch(j.url, { headers: { 'User-Agent': 'Mozilla/5.0' } }).catch(() => null);
+      const m = r && (/open\.spotify\.com\/[^"'<>\s]+/.exec(r.url) || /open\.spotify\.com\/[^"'<>\s]+/.exec(await r.text().catch(() => '')));
+      if (m) j.resolved = `https://${m[0].replace(/&amp;/g, '&')}`;
+    }
+    const link = j.resolved || j.url;
     // Spotify audio is DRM-protected: read title/artist/length and match it on YouTube instead
-    if (SPOTIFY_TRACK.test(j.url)) {
-      const res = await net.fetch(j.url, { headers: { 'User-Agent': 'facebookexternalhit/1.1' } }).catch(() => null);
+    if (SPOTIFY_TRACK.test(link)) {
+      const res = await net.fetch(link, { headers: { 'User-Agent': 'facebookexternalhit/1.1' } }).catch(() => null);
       const m = res?.ok ? P.parseSpotify(await res.text()) : null;
       if (!m) return this.fail(j, "Couldn't read that Spotify track");
       j.source = { type: 'match', ...m };
       j.label ||= [m.artist, m.title].filter(Boolean).join(' – ');
-    } else if (SPOTIFY_ANY.test(j.url)) {
-      return this.fail(j, 'Only single Spotify track links are supported (not playlists or albums)');
+      j.source.spotifyId = /track\/([A-Za-z0-9]+)/.exec(link)?.[1] || null;
+    } else if (P.spotifyList(link)) {
+      return this.runSpotifyList(j, P.spotifyList(link));
+    } else if (SPOTIFY_ANY.test(link)) {
+      return this.fail(j, 'That Spotify link isn\'t a song, playlist or album');
     } else j.source = { type: 'direct' };
 
     j.archive = path.join(this.tmp, `${j.id}.archive`);
@@ -108,6 +118,65 @@ class Downloader extends EventEmitter {
       this.emit('finished', j);
       this.changed();
     } else this.fail(j, P.friendlyError(a.error || 'Nothing was downloaded'));
+  }
+
+  /**
+   * A Spotify playlist or album: read its songs from Spotify's embed page, match each one on YouTube like a single
+   * Spotify link, and collect them in a playlist with Spotify's name and order. Songs already downloaded from this
+   * (or any) Spotify link are skipped, so pasting the link again only fetches what's new.
+   */
+  async runSpotifyList(j, ref) {
+    const res = await net.fetch(`https://open.spotify.com/embed/${ref.type}/${ref.id}`, { headers: { 'User-Agent': 'Mozilla/5.0' } }).catch(() => null);
+    const list = res?.ok ? P.parseSpotifyList(await res.text()) : null;
+    if (!list?.tracks.length) return this.fail(j, `Couldn't read that Spotify ${ref.type}. Spotify may have changed its page; single songs still work.`);
+    j.label ||= list.name; j.playlistName = list.name; j.total = list.tracks.length; j.missing = [];
+    const key = `https://open.spotify.com/${ref.type}/${ref.id}`;   // the same list whatever ?si=… the share added
+    const same = this.store.data.playlists.find((p) => p.sourceUrl === key);
+    j.playlistId = (same || this.store.createPlaylist(list.name, [], { sourceUrl: key })).id;
+    j.archive = path.join(this.tmp, `${j.id}.archive`);
+    let updated = false;
+    for (const t of list.tracks) {
+      if (j.canceled) break;
+      j.item = t.index; j.current = [t.artist, t.title].filter(Boolean).join(' – ');
+      j.status = `Song ${j.item} of ${j.total} · ${j.current}`; j.progress = (j.item - 1) / j.total * 100; this.changed();
+      const have = t.spotifyId && Object.values(this.store.tracks).find((x) => x.spotifyId === t.spotifyId && x.path && fs.existsSync(x.path));
+      if (have) { j.already++; this.addToList(j, have.id, t.index); continue; }
+      j.source = { type: 'match', ...t };
+      const before = j.saved + j.already; j.lastKey = null;
+      let a = await this.attempt(j, updated);
+      if (j.canceled) break;
+      if (j.saved + j.already === before && !updated && P.isYoutubeBlock(a.error)) {
+        j.status = 'Updating engine & retrying'; this.changed();
+        await this.engine.update({ force: true, channel: 'nightly' }); updated = true;
+        a = await this.attempt(j, true);
+      }
+      if (j.saved + j.already === before && t.durationSec && !P.isYoutubeBlock(a.error)) {
+        j.source = { ...j.source, durationSec: 0 };   // nothing had the right length: take the top hit
+        a = await this.attempt(j, true);
+      }
+      if (j.lastKey) this.addToList(j, j.lastKey, t.index); else j.missing.push(j.current);
+    }
+    fsp.rm(j.archive, { force: true }).catch(() => {});
+    if (j.canceled) return;
+    if (j.newIds.length && this.store.settings.autoLyrics) this.lyrics.fetchMany({ ids: j.newIds }).catch(() => {});
+    if (j.saved + j.already === 0) return this.fail(j, `None of the ${j.total} songs could be found on YouTube`);
+    j.state = 'done'; j.progress = 100;
+    j.status = [`${j.saved} saved`, j.already && `${j.already} already in library`, j.missing.length && `${j.missing.length} not found`,
+      list.maybeMore && 'Spotify only shares the first 100 songs of a playlist'].filter(Boolean).join(' · ');
+    this.emit('finished', j);
+    this.changed();
+  }
+
+  /** Puts a song in the job's playlist at its place in the original order. */
+  addToList(j, id, index) {
+    const p = this.store.playlist(j.playlistId);
+    if (!p || p.trackIds.includes(id)) return;
+    p.order ||= {};
+    p.order[id] = index;
+    p.trackIds.push(id);
+    p.trackIds.sort((a, b) => (p.order[a] ?? 9999) - (p.order[b] ?? 9999));
+    p.updatedAt = Date.now();
+    this.store.save();
   }
 
   args(j, retry) {
@@ -167,9 +236,12 @@ class Downloader extends EventEmitter {
     let title = d.title; let artist = d.artist;
     if (j.source.type === 'match' && j.source.title) { title = j.source.title; artist = j.source.artist || artist; }
 
+    const sid = j.source.spotifyId || null;   // remembered, so the same Spotify song is never fetched twice
+    j.lastKey = d.key;
     const existing = this.store.track(d.key);
     if (existing?.path && fs.existsSync(existing.path)) {
       await fsp.rm(d.path, { force: true }); if (thumb) await fsp.rm(thumb, { force: true });
+      if (sid && !existing.spotifyId) this.store.patch(d.key, { spotifyId: sid });
       j.already++;
       this.addToJobPlaylist(j, d, d.key);
       return;
@@ -182,7 +254,7 @@ class Downloader extends EventEmitter {
     // Register first so the folder watcher recognises the file instead of importing it twice
     this.store.upsert({
       id: d.key, title, artist, album: d.album, durationMs: d.durationMs, path: dest, art,
-      origin: 'download', sourceUrl: d.pageUrl || j.url, addedAt: Date.now(),
+      origin: 'download', sourceUrl: d.pageUrl || j.url, addedAt: Date.now(), ...(sid && { spotifyId: sid }),
     });
     await move(d.path, dest);
     j.saved++; j.newIds.push(d.key);

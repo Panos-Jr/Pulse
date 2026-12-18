@@ -5,6 +5,7 @@ Each section is shown in the apps' update prompt and on the release page.
 ## 1.3.4
 
 - Spotify links download one song again. To find the song on YouTube, Pulse checks the top 6 search results for one with the right length. That search was counted as a 6-song playlist: it showed "1 of 6", created a playlist, and if any error came up, it retried and saved a second, different match. Desktop and Android.
+- New: Spotify **playlists and albums**. Pulse matches each song on YouTube the same way, by title, artist and length, and saves them as a playlist with Spotify's name and order. Songs it can't find are listed by name. Pasting the same link again only fetches songs that aren't in your library yet. Spotify shares the whole album, but only the first 100 songs of a playlist without an account. Desktop and Android; the iPhone gets this through your computer. spotify.link short links work too.
 
 ## 1.3.3
 

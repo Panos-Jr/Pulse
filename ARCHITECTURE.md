@@ -64,6 +64,10 @@ Every release publishes `latest.json` at a fixed link, `https://github.com/Panos
 | Android ([`Updater`](android/app/src/main/java/dev/pulse/player/update/Updater.kt#L27)) | Checks every 12 h, downloads the APK for the phone's CPU, verifies it ([`saveVerified`](android/app/src/main/java/dev/pulse/player/update/Updates.kt#L43)) and installs it through `PackageInstaller` (Android asks you to confirm). In-place updates keep the library, which needs every release signed with the same key (the `PULSE_KEYSTORE…` secrets). |
 | iPhone ([`UpdateChecker`](ios/Pulse/Core/Updates.swift#L7)) | A sideloaded app can't replace itself, so it shows what's new with links to the new `.ipa` and Sideloadly. |
 
+## Spotify playlists and albums
+
+Spotify audio can't be downloaded, so every Spotify song is matched on YouTube. Pulse reads title, artist and length, searches the top 6 results, and keeps the first one within 15 s of the length (falling back to the top hit). A search like that is one song, never a playlist. Playlists and albums are read from Spotify's embed page (`open.spotify.com/embed/<type>/<id>`, the `__NEXT_DATA__` JSON; `parseSpotifyList`). That page carries the whole album, or the first 100 songs of a playlist. Each song is then matched like a single link (`runSpotifyList` on desktop and Android) and added to a playlist keyed by the link without `?si=`, in Spotify's order. Each saved song remembers its Spotify id (`spotifyId` on desktop, `sourceUrl` = the track link on Android), so the same Spotify song is never fetched twice and pasting a list again only fetches what's new.
+
 ## Removed songs and duplicates
 
 Every device keeps a list of removed songs, `[{key, at}]` (`removedSongs` in the desktop library, `Removals` prefs on Android, `Library.removed` on iPhone). Removing a song adds its key, unless another copy of the same file is still in the library. The list travels both ways in every sync (`removed` in the manifest and in the merge request and answer), and the newest removal per key wins (`mergeRemoved`, kept to 5000 entries). A device removes any song on the list that it got **before** the removal time. A copy added after it (downloaded or received again) cancels the removal (`stillRemoved`, which uses `addedAt` on the wire).
@@ -117,7 +121,7 @@ sequenceDiagram
   Q->>Q: lyrics for new songs
 ```
 
-Code: desktop [`run`](desktop/src/main/downloader.js#L71) / [`attempt`](desktop/src/main/downloader.js#L131) / [`save`](desktop/src/main/downloader.js#L159); Android [`doWork`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L69) / [`run`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L168) / [`save`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L216).
+Code: desktop [`run`](desktop/src/main/downloader.js#L71) / [`attempt`](desktop/src/main/downloader.js#L202) / [`save`](desktop/src/main/downloader.js#L231); Android [`doWork`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L70) / [`run`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L171) / [`save`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L220).
 
 ### Talking to yt-dlp
 
@@ -135,11 +139,11 @@ yt-dlp is a command-line program; Pulse runs it as a subprocess and **never scra
 | `--js-runtimes node:<electron> ` + `ELECTRON_RUN_AS_NODE=1` (desktop) | YouTube's signature/"n" challenge needs JavaScript. Electron *is* a Node 24 binary, so yt-dlp borrows it. Android: youtubedl-android passes its bundled QuickJS. See [`spawn`](desktop/src/main/engine.js#L72). |
 | `-4 --rm-cache-dir` (retry only) | IPv6 ranges and stale player-JS caches are common causes of 403s. |
 
-**Keeping it working:** YouTube changes its URL signing every few weeks, and an outdated yt-dlp gets `HTTP 403`. The engine updates on launch, at most every 12 h ([`update`](desktop/src/main/engine.js#L46), [`update`](android/app/src/main/java/dev/pulse/player/download/Engine.kt#L33)). If a download still fails in a way [`isYoutubeBlock`](desktop/src/main/parse.js#L102) recognises, it switches to the **nightly** build and retries once. Errors reach the user through [`friendlyError`](desktop/src/main/parse.js#L107).
+**Keeping it working:** YouTube changes its URL signing every few weeks, and an outdated yt-dlp gets `HTTP 403`. The engine updates on launch, at most every 12 h ([`update`](desktop/src/main/engine.js#L46), [`update`](android/app/src/main/java/dev/pulse/player/download/Engine.kt#L33)). If a download still fails in a way [`isYoutubeBlock`](desktop/src/main/parse.js#L126) recognises, it switches to the **nightly** build and retries once. Errors reach the user through [`friendlyError`](desktop/src/main/parse.js#L131).
 
-**Playlists:** each result line is saved the moment it arrives. Android uses a coroutine `Channel` feeding a consumer while yt-dlp runs. A long playlist therefore fills the library live, and a killed job keeps what finished. The desktop turns `%(playlist_title)s` / `%(playlist_index)s` into a Pulse playlist in the original order ([`addToJobPlaylist`](desktop/src/main/downloader.js#L190)).
+**Playlists:** each result line is saved the moment it arrives. Android uses a coroutine `Channel` feeding a consumer while yt-dlp runs. A long playlist therefore fills the library live, and a killed job keeps what finished. The desktop turns `%(playlist_title)s` / `%(playlist_index)s` into a Pulse playlist in the original order ([`addToJobPlaylist`](desktop/src/main/downloader.js#L265)).
 
-**Search:** `ytsearch25:` / `scsearch25:` with `--flat-playlist` (metadata only, no media requests) and `--match-filter "duration>?40 & duration<?1200"`, which drops 30-second SoundCloud previews and hour-long mixes. See [`search`](desktop/src/main/downloader.js#L218), [`search`](android/app/src/main/java/dev/pulse/player/download/OnlineSearch.kt#L12).
+**Search:** `ytsearch25:` / `scsearch25:` with `--flat-playlist` (metadata only, no media requests) and `--match-filter "duration>?40 & duration<?1200"`, which drops 30-second SoundCloud previews and hour-long mixes. See [`search`](desktop/src/main/downloader.js#L293), [`search`](android/app/src/main/java/dev/pulse/player/download/OnlineSearch.kt#L12).
 
 ## Lyrics
 
@@ -164,7 +168,7 @@ All three apps run the same cases from `desktop/test/fixtures/lookup-cases.json`
 
 **Desktop:** [`Store`](desktop/src/main/store.js#L29) keeps tracks, playlists, playlist tombstones and settings in `library.json`. Writes are debounced (400 ms) and atomic: written to a temp file, then renamed. A corrupt file is kept aside rather than crashing. Tracks reference files by absolute path. The renderer receives everything **except lyrics text** ([`publicState`](desktop/src/main/store.js#L87)), which it fetches per song.
 
-**Android:** Room ([`AppDatabase`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L106), schema v3). Files live in public `Music/Pulse` via **MediaStore** ([`publish`](android/app/src/main/java/dev/pulse/player/library/MusicStore.kt#L36)). Downloads go to private storage first, then are copied in with `IS_PENDING`. Imported files are **linked, not copied**. MediaStore URIs are preferred over per-file SAF grants ([`preferMediaUri`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L172)) because Android caps persisted grants per app. Migrations rebuild tables with Room's exact `CREATE` SQL so schema validation passes; they're verified against real SQLite (see [Testing](#testing--ci)).
+**Android:** Room ([`AppDatabase`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L110), schema v3). Files live in public `Music/Pulse` via **MediaStore** ([`publish`](android/app/src/main/java/dev/pulse/player/library/MusicStore.kt#L36)). Downloads go to private storage first, then are copied in with `IS_PENDING`. Imported files are **linked, not copied**. MediaStore URIs are preferred over per-file SAF grants ([`preferMediaUri`](android/app/src/main/java/dev/pulse/player/library/Importer.kt#L172)) because Android caps persisted grants per app. Migrations rebuild tables with Room's exact `CREATE` SQL so schema validation passes; they're verified against real SQLite (see [Testing](#testing--ci)).
 
 **Origins:** `download` / `sync` files belong to Pulse, so deleting the song deletes the file. `import` / `folder` files belong to you, so deleting only unlinks them. On desktop the file goes to the OS trash.
 
@@ -216,7 +220,7 @@ flowchart TB
 - **Song table:** virtualised. Only the visible rows plus 8 above and below are rendered, at a fixed 54 px row height ([`TrackTable`](desktop/src/renderer/ui.js#L91)), so it stays smooth with tens of thousands of songs. Selection works like a file explorer, and dragging sends `application/x-pulse-tracks`.
 - **Windows:** frameless with custom controls, except macOS (traffic lights). The overlay is transparent and always on top at `screen-saver` level, visible on full-screen spaces. Locking it calls `setIgnoreMouseEvents(true, {forward: true})` ([`applyOverlayLock`](desktop/src/main/main.js#L137)).
 - **Accent colour:** the cover is drawn at 24×24 and pixels are bucketed into 18 hues. The bucket that's both popular and saturated wins, pinned to 72 % lightness ([`applyAccent`](desktop/src/renderer/core.js#L151)).
-- **Input:** global keys ([`App`](desktop/src/renderer/app.js#L17) and the listeners after it), Ctrl+V anywhere for links, drag and drop of files, folders or links, and a command palette ([`Palette`](desktop/src/renderer/ui.js#L627)). Global hotkeys are registered in the main process.
+- **Input:** global keys ([`App`](desktop/src/renderer/app.js#L17) and the listeners after it), Ctrl+V anywhere for links, drag and drop of files, folders or links, and a command palette ([`Palette`](desktop/src/renderer/ui.js#L628)). Global hotkeys are registered in the main process.
 
 **Packaging:** electron-builder. `scripts/fetch-ytdlp.js` drops each platform's yt-dlp into `vendor/<os>`, which ships as `resources/bin`. On first run it's copied to the app's data folder so it can self-update without admin rights ([`_install`](desktop/src/main/engine.js#L27)).
 
@@ -404,14 +408,17 @@ Every function and class, by file. Click a name to jump to its line.
 | [`pump`](desktop/src/main/downloader.js#L60) |  | Starts queued jobs while fewer than `maxParallel` are running. |
 | [`fail`](desktop/src/main/downloader.js#L69) |  | Marks a job failed with a friendly message. |
 | [`run`](desktop/src/main/downloader.js#L71) |  | Runs one job: resolve Spotify → attempt → (YouTube block? update to nightly, retry with -4) → (Spotify no match? top hit) → lyrics → summary. |
-| [`args`](desktop/src/main/downloader.js#L111) |  | Builds the yt-dlp argument list for a job (format, print templates, archive, match filter, retry flags). |
-| [`attempt`](desktop/src/main/downloader.js#L131) |  | Spawns yt-dlp and parses its stdout live: result lines → save, item/percent lines → progress. |
-| [`throttledChange`](desktop/src/main/downloader.js#L153) |  | Progress updates to the UI at most every 250 ms. |
-| [`save`](desktop/src/main/downloader.js#L159) |  | Moves one finished song into the music folder and adds it to the library (and its playlist). */ |
-| [`addToJobPlaylist`](desktop/src/main/downloader.js#L190) |  | For playlist downloads: creates (or reuses) the Pulse playlist and inserts the song at its original index. |
-| [`unique`](desktop/src/main/downloader.js#L208) |  | Appends " (2)", " (3)"… to avoid overwriting a file. |
-| [`move`](desktop/src/main/downloader.js#L213) |  | Rename, falling back to copy+delete across drives. |
-| [`search`](desktop/src/main/downloader.js#L218) |  | Online search through yt-dlp (metadata only, fast). */ |
+| [`enough`](desktop/src/main/downloader.js#L98) |  | Whether the job already has every song it expects (no retry needed). |
+| [`runSpotifyList`](desktop/src/main/downloader.js#L128) |  | A Spotify playlist or album: read its songs from Spotify's embed page, match each one on YouTube like a single Spotify link, and collect them in a playlist with Spotify's name and order. Songs already downloaded from this (or any) Spotify link are skipped, so pasting the link again only fetches what's new. |
+| [`addToList`](desktop/src/main/downloader.js#L171) |  | Puts a song in the job's playlist at its place in the original order. */ |
+| [`args`](desktop/src/main/downloader.js#L182) |  | Builds the yt-dlp argument list for a job (format, print templates, archive, match filter, retry flags). |
+| [`attempt`](desktop/src/main/downloader.js#L202) |  | Spawns yt-dlp and parses its stdout live: result lines → save, item/percent lines → progress. |
+| [`throttledChange`](desktop/src/main/downloader.js#L225) |  | Progress updates to the UI at most every 250 ms. |
+| [`save`](desktop/src/main/downloader.js#L231) |  | Moves one finished song into the music folder and adds it to the library (and its playlist). */ |
+| [`addToJobPlaylist`](desktop/src/main/downloader.js#L265) |  | For playlist downloads: creates (or reuses) the Pulse playlist and inserts the song at its original index. |
+| [`unique`](desktop/src/main/downloader.js#L283) |  | Appends " (2)", " (3)"… to avoid overwriting a file. |
+| [`move`](desktop/src/main/downloader.js#L288) |  | Rename, falling back to copy+delete across drives. |
+| [`search`](desktop/src/main/downloader.js#L293) |  | Online search through yt-dlp (metadata only, fast). */ |
 
 #### [`main/engine.js`](desktop/src/main/engine.js)
 
@@ -518,16 +525,18 @@ Every function and class, by file. Click a name to jump to its line.
 | [`decodeEntities`](desktop/src/main/parse.js#L82) |  | ── Spotify ───────────────────────────────────────────────── |
 | [`meta`](desktop/src/main/parse.js#L88) |  | Reads one `<meta property\|name=…>` tag from HTML. |
 | [`parseSpotify`](desktop/src/main/parse.js#L93) |  | Spotify track page → {title, artist, durationSec} from og/music meta tags. |
-| [`isYoutubeBlock`](desktop/src/main/parse.js#L102) |  | ── Errors ────────────────────────────────────────────────── |
-| [`friendlyError`](desktop/src/main/parse.js#L107) |  | Maps yt-dlp errors to plain messages (DRM, bot check, 429, 403, unavailable, unsupported, network). |
-| [`parseLrc`](desktop/src/main/parse.js#L124) |  | Main-process copy of the LRC parser. |
-| [`ext`](desktop/src/main/parse.js#L145) |  | Lower-case file extension. |
-| [`isAudio`](desktop/src/main/parse.js#L146) |  | Supported audio extension? |
-| [`mime`](desktop/src/main/parse.js#L150) |  | Content type for audio and image extensions. |
-| [`fileName`](desktop/src/main/parse.js#L152) |  | "Artist - Title.ext" made safe for every filesystem (≤120 chars). |
-| [`guessFromFileName`](desktop/src/main/parse.js#L157) |  | Title/artist from a file name, dropping leading track numbers. |
-| [`hash`](desktop/src/main/parse.js#L161) |  | Java-style 32-bit string hash. |
-| [`localId`](desktop/src/main/parse.js#L162) |  | Stable id for an imported file path (case-insensitive on Windows/macOS). |
+| [`parseSpotifyList`](desktop/src/main/parse.js#L105) |  | A Spotify playlist or album from its embed page (open.spotify.com/embed/playlist/<id>): name and songs. The page carries the whole album, or the first 100 songs of a playlist. Null if the page changed. |
+| [`spotifyList`](desktop/src/main/parse.js#L120) |  | {type, id} of a Spotify playlist or album link, or null. */ |
+| [`isYoutubeBlock`](desktop/src/main/parse.js#L126) |  | ── Errors ────────────────────────────────────────────────── |
+| [`friendlyError`](desktop/src/main/parse.js#L131) |  | Maps yt-dlp errors to plain messages (DRM, bot check, 429, 403, unavailable, unsupported, network). |
+| [`parseLrc`](desktop/src/main/parse.js#L148) |  | Main-process copy of the LRC parser. |
+| [`ext`](desktop/src/main/parse.js#L169) |  | Lower-case file extension. |
+| [`isAudio`](desktop/src/main/parse.js#L170) |  | Supported audio extension? |
+| [`mime`](desktop/src/main/parse.js#L174) |  | Content type for audio and image extensions. |
+| [`fileName`](desktop/src/main/parse.js#L176) |  | "Artist - Title.ext" made safe for every filesystem (≤120 chars). |
+| [`guessFromFileName`](desktop/src/main/parse.js#L181) |  | Title/artist from a file name, dropping leading track numbers. |
+| [`hash`](desktop/src/main/parse.js#L185) |  | Java-style 32-bit string hash. |
+| [`localId`](desktop/src/main/parse.js#L186) |  | Stable id for an imported file path (case-insensitive on Windows/macOS). |
 
 #### [`main/preload.js`](desktop/src/main/preload.js)
 
@@ -782,32 +791,32 @@ Every function and class, by file. Click a name to jump to its line.
 | [`SearchView`](desktop/src/renderer/ui.js#L215) |  | Online search page: query box (also accepts links), source chips, results with per-row download state. |
 | [`DownloadsView`](desktop/src/renderer/ui.js#L248) |  | ── Downloads ───────────────────────────────────────────────── |
 | [`submit`](desktop/src/renderer/ui.js#L250) |  | Queues the pasted link and clears the box on success. |
-| [`InsightsView`](desktop/src/renderer/ui.js#L278) |  | ── Insights ────────────────────────────────────────────────── |
-| [`val`](desktop/src/renderer/ui.js#L290) |  | Bar value for an artist: plays when any exist, else song count. |
-| [`Stat`](desktop/src/renderer/ui.js#L292) |  | One number tile on the Insights page. |
-| [`Row`](desktop/src/renderer/ui.js#L314) |  | ── Settings ────────────────────────────────────────────────── One settings line: title, optional explanation, and its control on the right. */ |
-| [`SettingsView`](desktop/src/renderer/ui.js#L317) |  | The Settings screen: library, phone sync, lyrics, sound, updates, shortcuts. */ |
-| [`Toggle`](desktop/src/renderer/ui.js#L319) |  | A settings switch bound to one boolean setting. |
-| [`update`](desktop/src/renderer/ui.js#L320) |  | Forces a download-engine update and shows the resulting version. |
-| [`updateLabel`](desktop/src/renderer/ui.js#L352) |  | ── Updates ─────────────────────────────────────────────────── |
-| [`startUpdate`](desktop/src/renderer/ui.js#L353) |  | "Update & restart" (installs) or "Download" (opens the release page) depending on how Pulse was installed. |
-| [`UpdateRow`](desktop/src/renderer/ui.js#L359) |  | Settings row: current version, update status, Check now / Update. |
-| [`UpdateCard`](desktop/src/renderer/ui.js#L371) |  | A card above the player bar when a new version is out: what's new, and one click to install. */ |
-| [`SyncSection`](desktop/src/renderer/ui.js#L390) |  | ── Phone sync (Settings) ───────────────────────────────── |
-| [`ago`](desktop/src/renderer/ui.js#L394) |  | "synced 12 min ago" formatting for paired phones. |
-| [`PlayerBar`](desktop/src/renderer/ui.js#L413) |  | ── Player bar ──────────────────────────────────────────────── |
-| [`EqPopover`](desktop/src/renderer/ui.js#L451) |  | ── EQ / speed / sleep popover ──────────────────────────────── |
-| [`NowPlaying`](desktop/src/renderer/ui.js#L478) |  | ── Full-screen player with lyrics + visualizer ─────────────── |
-| [`draw`](desktop/src/renderer/ui.js#L493) |  | Visualizer frame: reads the analyser's spectrum and draws 96 rounded bars on a log-ish frequency spread. |
-| [`QueuePanel`](desktop/src/renderer/ui.js#L556) |  | ── Queue drawer ────────────────────────────────────────────── |
-| [`ContextMenu`](desktop/src/renderer/ui.js#L568) |  | ── Context menu ────────────────────────────────────────────── |
-| [`Dialog`](desktop/src/renderer/ui.js#L582) |  | ── Dialogs ─────────────────────────────────────────────────── |
-| [`done`](desktop/src/renderer/ui.js#L584) |  | Closes the dialog and resolves its promise. |
-| [`key`](desktop/src/renderer/ui.js#L589) |  | Escape closes the dialog. |
-| [`f`](desktop/src/renderer/ui.js#L596) |  | Binds one form field of the edit dialog. |
-| [`Palette`](desktop/src/renderer/ui.js#L627) |  | ── Command palette (Ctrl+K) ────────────────────────────────── |
-| [`run`](desktop/src/renderer/ui.js#L655) |  | Runs the highlighted palette item and closes the palette. |
-| [`Toasts`](desktop/src/renderer/ui.js#L667) |  | Renders the toast stack. |
+| [`InsightsView`](desktop/src/renderer/ui.js#L279) |  | ── Insights ────────────────────────────────────────────────── |
+| [`val`](desktop/src/renderer/ui.js#L291) |  | Bar value for an artist: plays when any exist, else song count. |
+| [`Stat`](desktop/src/renderer/ui.js#L293) |  | One number tile on the Insights page. |
+| [`Row`](desktop/src/renderer/ui.js#L315) |  | ── Settings ────────────────────────────────────────────────── One settings line: title, optional explanation, and its control on the right. */ |
+| [`SettingsView`](desktop/src/renderer/ui.js#L318) |  | The Settings screen: library, phone sync, lyrics, sound, updates, shortcuts. */ |
+| [`Toggle`](desktop/src/renderer/ui.js#L320) |  | A settings switch bound to one boolean setting. |
+| [`update`](desktop/src/renderer/ui.js#L321) |  | Forces a download-engine update and shows the resulting version. |
+| [`updateLabel`](desktop/src/renderer/ui.js#L353) |  | ── Updates ─────────────────────────────────────────────────── |
+| [`startUpdate`](desktop/src/renderer/ui.js#L354) |  | "Update & restart" (installs) or "Download" (opens the release page) depending on how Pulse was installed. |
+| [`UpdateRow`](desktop/src/renderer/ui.js#L360) |  | Settings row: current version, update status, Check now / Update. |
+| [`UpdateCard`](desktop/src/renderer/ui.js#L372) |  | A card above the player bar when a new version is out: what's new, and one click to install. */ |
+| [`SyncSection`](desktop/src/renderer/ui.js#L391) |  | ── Phone sync (Settings) ───────────────────────────────── |
+| [`ago`](desktop/src/renderer/ui.js#L395) |  | "synced 12 min ago" formatting for paired phones. |
+| [`PlayerBar`](desktop/src/renderer/ui.js#L414) |  | ── Player bar ──────────────────────────────────────────────── |
+| [`EqPopover`](desktop/src/renderer/ui.js#L452) |  | ── EQ / speed / sleep popover ──────────────────────────────── |
+| [`NowPlaying`](desktop/src/renderer/ui.js#L479) |  | ── Full-screen player with lyrics + visualizer ─────────────── |
+| [`draw`](desktop/src/renderer/ui.js#L494) |  | Visualizer frame: reads the analyser's spectrum and draws 96 rounded bars on a log-ish frequency spread. |
+| [`QueuePanel`](desktop/src/renderer/ui.js#L557) |  | ── Queue drawer ────────────────────────────────────────────── |
+| [`ContextMenu`](desktop/src/renderer/ui.js#L569) |  | ── Context menu ────────────────────────────────────────────── |
+| [`Dialog`](desktop/src/renderer/ui.js#L583) |  | ── Dialogs ─────────────────────────────────────────────────── |
+| [`done`](desktop/src/renderer/ui.js#L585) |  | Closes the dialog and resolves its promise. |
+| [`key`](desktop/src/renderer/ui.js#L590) |  | Escape closes the dialog. |
+| [`f`](desktop/src/renderer/ui.js#L597) |  | Binds one form field of the edit dialog. |
+| [`Palette`](desktop/src/renderer/ui.js#L628) |  | ── Command palette (Ctrl+K) ────────────────────────────────── |
+| [`run`](desktop/src/renderer/ui.js#L656) |  | Runs the highlighted palette item and closes the palette. |
+| [`Toasts`](desktop/src/renderer/ui.js#L668) |  | Renders the toast stack. |
 
 ### Android
 
@@ -864,22 +873,23 @@ Every function and class, by file. Click a name to jump to its line.
 | [`setSyncKey`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L63) |  | Caches a track's sync key. |
 | [`touchAdded`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L67) |  | Marks songs as added now ("keep" for songs removed elsewhere, so the next sync sends them back). |
 | [`setHash`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L70) |  | Caches a song's content fingerprint and the file size it was worked out for. |
-| [`byKey`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L73) |  | A song with this id or sync key, if any (so a received song is never saved twice). |
-| [`deleteOthersWithUri`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L77) |  | Drops rows a scan added for a file sync was still saving. |
-| [`applySynced`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L80) |  | Writes merged likes/plays/lyrics from a sync. |
-| [`observePlaylists`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L84) |  | Live playlists (Flow). |
-| [`observePlaylist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L87) |  | One playlist (Flow). |
-| [`playlist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L90) |  | One playlist. |
-| [`allPlaylistsIncludingDeleted`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L93) |  | Playlists and tombstones (for sync). |
-| [`upsertPlaylist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L96) |  | Insert or replace a playlist. |
-| [`delete`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L99) |  | Deletes a track row. |
-| [`deleteIds`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L102) |  | Deletes track rows by id. |
-| [`AppDatabase`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L106) | class | Room database (v3) with its migrations. |
-| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L112) |  | v1→v2: rebuilds `tracks` adding uri/origin. |
-| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L119) |  | v2→v3: rebuilds `tracks` adding likes/plays/sync fields; creates `playlists`. |
-| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L126) |  | v2→v3: rebuilds `tracks` adding likes/plays/sync fields; creates `playlists`. |
-| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L133) |  | v2→v3: rebuilds `tracks` adding likes/plays/sync fields; creates `playlists`. |
-| [`build`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L138) |  | Opens the database with migrations. |
+| [`bySource`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L74) |  | A song downloaded from this page (e.g. a Spotify track link), if still in the library. |
+| [`byKey`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L77) |  | A song with this id or sync key, if any (so a received song is never saved twice). |
+| [`deleteOthersWithUri`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L81) |  | Drops rows a scan added for a file sync was still saving. |
+| [`applySynced`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L84) |  | Writes merged likes/plays/lyrics from a sync. |
+| [`observePlaylists`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L88) |  | Live playlists (Flow). |
+| [`observePlaylist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L91) |  | One playlist (Flow). |
+| [`playlist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L94) |  | One playlist. |
+| [`allPlaylistsIncludingDeleted`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L97) |  | Playlists and tombstones (for sync). |
+| [`upsertPlaylist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L100) |  | Insert or replace a playlist. |
+| [`delete`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L103) |  | Deletes a track row. |
+| [`deleteIds`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L106) |  | Deletes track rows by id. |
+| [`AppDatabase`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L110) | class | Room database (v3) with its migrations. |
+| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L116) |  | v1→v2: rebuilds `tracks` adding uri/origin. |
+| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L123) |  | v2→v3: rebuilds `tracks` adding likes/plays/sync fields; creates `playlists`. |
+| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L130) |  | v2→v3: rebuilds `tracks` adding likes/plays/sync fields; creates `playlists`. |
+| [`migrate`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L137) |  | v2→v3: rebuilds `tracks` adding likes/plays/sync fields; creates `playlists`. |
+| [`build`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L142) |  | Opens the database with migrations. |
 
 #### [`download/DownloadWorker.kt`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt)
 
@@ -888,15 +898,17 @@ Every function and class, by file. Click a name to jump to its line.
 | [`DownloadWorker`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L33) | class | Foreground WorkManager job that downloads one link (song or playlist). |
 | [`enqueue`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L45) |  | Unique work per URL (same link twice keeps the running one). |
 | [`Attempt`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L59) | class | Result of one yt-dlp run. |
-| [`doWork`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L69) |  | Resolve → attempt → (block? nightly + retry) → (Spotify? top hit) → lyrics → summary notification. |
-| [`buildRequest`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L129) |  | yt-dlp options: best audio, extract, metadata, thumbnail, archive, print templates, match filter, retry flags. |
-| [`run`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L168) |  | Executes yt-dlp; a channel feeds result lines to a consumer that saves each song immediately. |
-| [`save`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L216) |  | Moves one finished song into Music/Pulse and adds it to the library. */ |
-| [`summaryNotification`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L247) |  | "23 saved · 2 unavailable" for playlists. |
-| [`report`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L258) |  | WorkManager progress for the UI. |
-| [`fail`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L262) |  | Failure result with a friendly message. |
-| [`notify`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L265) |  | Updates the notification. |
-| [`foregroundInfo`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L270) |  | Foreground notification (dataSync type). |
+| [`doWork`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L70) |  | Resolve → attempt → (block? nightly + retry) → (Spotify? top hit) → lyrics → summary notification. |
+| [`buildRequest`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L131) |  | yt-dlp options: best audio, extract, metadata, thumbnail, archive, print templates, match filter, retry flags. |
+| [`run`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L171) |  | Executes yt-dlp; a channel feeds result lines to a consumer that saves each song immediately. |
+| [`save`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L220) |  | Moves one finished song into Music/Pulse and adds it to the library. */ |
+| [`runSpotifyList`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L257) |  | A Spotify playlist or album: each song is matched on YouTube like a single Spotify link and collected in a playlist with Spotify's name and order. Songs already downloaded from Spotify are skipped, so sharing the same link again only fetches what's new. |
+| [`savePlaylist`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L265) |  | Writes the Spotify playlist with the songs found so far, in Spotify order. |
+| [`summaryNotification`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L308) |  | "23 saved · 2 unavailable" for playlists. |
+| [`report`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L320) |  | WorkManager progress for the UI. |
+| [`fail`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L324) |  | Failure result with a friendly message. |
+| [`notify`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L327) |  | Updates the notification. |
+| [`foregroundInfo`](android/app/src/main/java/dev/pulse/player/download/DownloadWorker.kt#L332) |  | Foreground notification (dataSync type). |
 
 #### [`download/Engine.kt`](android/app/src/main/java/dev/pulse/player/download/Engine.kt)
 
@@ -927,9 +939,10 @@ Every function and class, by file. Click a name to jump to its line.
 | [`LinkResolver`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt#L12) | class | Turns whatever the user pasted into something yt-dlp can fetch. YouTube / SoundCloud / most sites -> passed straight through. Spotify -> audio is DRM-protected, so we read title + artist + length from the page and pick the YouTube result whose duration matches. |
 | [`Source`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt#L13) | class | Direct link or Spotify match. |
 | [`Direct`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt#L14) | class | A link yt-dlp handles itself. |
-| [`Matched`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt#L15) | class | A Spotify track to find on YouTube. |
-| [`extractUrl`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt#L24) |  | First URL in shared/pasted text. |
-| [`resolve`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt#L26) |  | Spotify track → title/artist/length from the page; other Spotify links are rejected. |
+| [`Matched`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt#L16) | class | A Spotify song, found on YouTube by title, artist and length. */ |
+| [`SpotifyList`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt#L22) | class | A Spotify playlist or album: each song is matched on its own. key: the link without ?si=... */ |
+| [`extractUrl`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt#L30) |  | First URL in shared/pasted text. |
+| [`resolve`](android/app/src/main/java/dev/pulse/player/download/LinkResolver.kt#L32) |  | Spotify track → title/artist/length from the page; other Spotify links are rejected. |
 
 #### [`download/MetaCleaner.kt`](android/app/src/main/java/dev/pulse/player/download/MetaCleaner.kt)
 
@@ -962,9 +975,12 @@ Every function and class, by file. Click a name to jump to its line.
 | [`SpotifyMeta`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L80) | class | Title, artist and length from a Spotify page. |
 | [`meta`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L82) |  | Reads one meta tag. |
 | [`parseSpotify`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L86) |  | Spotify page → SpotifyMeta. |
-| [`decodeEntities`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L96) |  | HTML entity decoding. |
-| [`isYoutubeBlock`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L105) |  | True when the failure looks like YouTube blocking an outdated/unauthenticated client. */ |
-| [`friendlyError`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L112) |  | yt-dlp error → plain message. |
+| [`SpotifyItem`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L97) | class | One song of a Spotify playlist or album. index: its place in the list (1-based). */ |
+| [`SpotifyList`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L98) | class | A Spotify playlist or album: type, name, songs, and whether Spotify left songs out (100-song limit). |
+| [`parseSpotifyList`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L104) |  | A Spotify playlist or album from its embed page (open.spotify.com/embed/playlist/<id>): name and songs. The page has the whole album, or the first 100 songs of a playlist. Null if the page changed. Same as parse.js. |
+| [`decodeEntities`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L124) |  | HTML entity decoding. |
+| [`isYoutubeBlock`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L133) |  | True when the failure looks like YouTube blocking an outdated/unauthenticated client. */ |
+| [`friendlyError`](android/app/src/main/java/dev/pulse/player/download/OutputParser.kt#L140) |  | yt-dlp error → plain message. |
 
 #### [`library/Covers.kt`](android/app/src/main/java/dev/pulse/player/library/Covers.kt)
 
@@ -2009,4 +2025,4 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Toast`](ios/Pulse/Views/Theme.swift#L49) | class | The capsule message shown at the top. |
 | [`EmptyState`](ios/Pulse/Views/Theme.swift#L59) | class | Icon + title + message for empty lists. |
 
-<sub>1145 functions and classes indexed.</sub>
+<sub>1157 functions and classes indexed.</sub>

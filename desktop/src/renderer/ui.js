@@ -250,7 +250,7 @@ export function DownloadsView() {
   const submit = async () => { if (await addDownload(text)) setText(''); };
   const finished = A.downloads.some((d) => !['queued', 'running'].includes(d.state));
   return html`<section class="view">
-    <div class="head"><div><div class="kicker">Queue</div><h1>Downloads</h1><div class="meta">Paste YouTube / YouTube Music / SoundCloud links (songs or whole playlists) or Spotify tracks.</div></div></div>
+    <div class="head"><div><div class="kicker">Queue</div><h1>Downloads</h1><div class="meta">Paste YouTube / YouTube Music / SoundCloud links (songs or whole playlists) or Spotify songs, playlists and albums.</div></div></div>
     <div class="paste-box">
       <input placeholder="https://…" value=${text} onInput=${(e) => setText(e.target.value)} onKeyDown=${(e) => e.key === 'Enter' && submit()} />
       <button class="btn primary big" onClick=${submit} disabled=${!text.trim()}><${Icon} n="download" />Download</button>
@@ -264,6 +264,7 @@ export function DownloadsView() {
         <div class="info">
           <div class="ellipsis" style="font-weight:600">${d.playlistName || d.label || d.url.replace(/^https?:\/\/(www\.)?/, '')}${d.from ? html` <span class="dim" style="font-weight:400;font-size:12px">· from ${d.from}</span>` : ''}</div>
           <div class="ellipsis" style=${`font-size:13px;color:${d.state === 'failed' ? 'var(--danger)' : 'var(--dim)'}`}>${d.error || d.status}</div>
+          ${d.missing?.length ? html`<div class="ellipsis dim" style="font-size:12px" title=${d.missing.join('\n')}>Not found: ${d.missing.join(' · ')}</div>` : null}
           ${(running || d.state === 'queued') && html`<div class=${`bar ${indet || d.state === 'queued' ? 'indet' : ''}`}><i style=${`width:${Math.max(2, d.progress)}%`} /></div>`}
         </div>
         ${d.playlistId && d.state === 'done' && html`<button class="btn ghost" onClick=${() => go({ name: 'playlist', id: d.playlistId })}>Open playlist</button>`}

@@ -65,6 +65,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     private val newTracks = ArrayList<Track>()
     private lateinit var source: LinkResolver.Source
     private lateinit var archive: File
+    private var lastKey: String? = null      // the library song the last attempt saved (or found already there)
 
     override suspend fun doWork(): Result {
         url = inputData.getString(KEY_URL) ?: return Result.failure()
@@ -88,6 +89,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
 
         // Per-job archive: a retry skips songs that already finished
         archive = File(applicationContext.cacheDir, "archive-$id.txt")
+        (source as? LinkResolver.Source.SpotifyList)?.let { return runSpotifyList(it, dir) }
         var attempt = run(dir, retry = false)
 
         // YouTube changed something: grab the newest (nightly) yt-dlp and retry the missing songs over IPv4
@@ -131,6 +133,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         val target = when (source) {
             is LinkResolver.Source.Direct -> source.url
             is LinkResolver.Source.Matched -> if (source.durationSec > 0) "ytsearch6:${source.query}" else "ytsearch1:${source.query}"
+            is LinkResolver.Source.SpotifyList -> error("a Spotify list is downloaded song by song")
         }
         return YoutubeDLRequest(target).apply {
             // Audio only, whatever codec is best (usually Opus/AAC). No re-encode = fast + lossless.
@@ -216,6 +219,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
     /** Moves one finished song into Music/Pulse and adds it to the library. */
     private suspend fun save(d: OutputParser.Downloaded) {
         val audio = File(d.path)
+        lastKey = d.key
         val existing = app.db.tracks().get(d.key)
         if (existing != null && existing.uri.isNotEmpty()) {   // already in library: don't duplicate the file
             audio.delete()
@@ -236,7 +240,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             id = d.key, title = title, artist = artist, durationMs = d.durationMs,
             filePath = if (published == null) audio.absolutePath else "",
             artworkPath = art?.absolutePath,
-            sourceUrl = d.pageUrl ?: url,
+            sourceUrl = (src as? LinkResolver.Source.Matched)?.spotifyUrl ?: d.pageUrl ?: url,   // Spotify songs: never fetched twice
             uri = (published ?: Uri.fromFile(audio)).toString(),
             origin = Origin.DOWNLOADED,
         )
@@ -245,12 +249,69 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
         savedTotal++
     }
 
+    /**
+     * A Spotify playlist or album: each song is matched on YouTube like a single Spotify link and collected in a
+     * playlist with Spotify's name and order. Songs already downloaded from Spotify are skipped, so sharing the
+     * same link again only fetches what's new.
+     */
+    private suspend fun runSpotifyList(src: LinkResolver.Source.SpotifyList, dir: File): Result {
+        val list = src.list
+        label = list.name
+        val dao = app.db.tracks()
+        val pid = "spotify_" + src.key.substringAfterLast('/')
+        val keys = sortedMapOf<Int, String>()
+        val missing = ArrayList<String>()
+        var updated = false
+        suspend fun savePlaylist() {
+            val old = dao.playlist(pid)
+            val ids = keys.values.toList() + (old?.ids.orEmpty() - keys.values.toSet())
+            dao.upsertPlaylist(dev.pulse.player.data.Playlist(id = pid, name = list.name, trackIds = ids.distinct().joinToString("\n"),
+                createdAt = old?.createdAt ?: System.currentTimeMillis(), updatedAt = System.currentTimeMillis()))
+        }
+        for (t in list.tracks) {
+            if (isStopped) break
+            val name = listOf(t.artist, t.title).filter { it.isNotBlank() }.joinToString(" – ")
+            val overall = (t.index - 1) * 100f / list.tracks.size
+            report("Song ${t.index} of ${list.tracks.size} · $name", overall)
+            notify(foregroundInfo("Song ${t.index} of ${list.tracks.size}", overall))
+            val m = LinkResolver.Source.Matched(t.title, t.artist, t.durationSec, t.spotifyId)
+            val have = m.spotifyUrl?.let { dao.bySource(it) }
+            if (have != null) { alreadyHad++; keys[t.index] = have.id; continue }
+            source = m; lastKey = null
+            val before = savedTotal + alreadyHad
+            var attempt = run(dir, retry = updated)
+            if (savedTotal + alreadyHad == before && !updated && OutputParser.isYoutubeBlock(attempt.error)) {
+                report("Updating engine & retrying", -1f)
+                Engine.update(applicationContext, YoutubeDL.UpdateChannel.NIGHTLY, force = true); updated = true
+                attempt = run(dir, retry = true)
+            }
+            if (savedTotal + alreadyHad == before && t.durationSec > 0 && !OutputParser.isYoutubeBlock(attempt.error)) {
+                source = m.copy(durationSec = 0)   // nothing had the right length: take the top hit
+                attempt = run(dir, retry = true)
+            }
+            val key = lastKey
+            if (key != null) { keys[t.index] = key; savePlaylist() } else missing += name
+        }
+        archive.delete()
+        if (keys.isNotEmpty()) savePlaylist()
+        if (newTracks.isNotEmpty()) LyricsWorker.enqueue(applicationContext, all = false)
+        if (savedTotal + alreadyHad == 0) return fail("None of the ${list.tracks.size} songs could be found on YouTube")
+        val text = listOfNotNull(
+            "$savedTotal saved", alreadyHad.takeIf { it > 0 }?.let { "$it already in library" },
+            missing.size.takeIf { it > 0 }?.let { "$it not found: " + missing.joinToString(", ") },
+            "Spotify only shares the first 100 songs of a playlist".takeIf { list.maybeMore },
+        ).joinToString(" · ")
+        summaryNotification(text)
+        return Result.success(workDataOf(KEY_URL to url, KEY_COUNT to savedTotal))
+    }
+
     private fun summaryNotification(text: String) {
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_note)
             .setContentTitle(label ?: "Playlist downloaded")
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
             .build()
         runCatching { nm.notify(notifId + 1, n) }

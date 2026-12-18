@@ -64,6 +64,10 @@ Every release publishes `latest.json` at a fixed link, `https://github.com/Panos
 | Android (⟦A/update/Updater.kt:Updater⟧) | Checks every 12 h, downloads the APK for the phone's CPU, verifies it (⟦A/update/Updates.kt:saveVerified⟧) and installs it through `PackageInstaller` (Android asks you to confirm). In-place updates keep the library, which needs every release signed with the same key (the `PULSE_KEYSTORE…` secrets). |
 | iPhone (⟦I/Core/Updates.swift:UpdateChecker⟧) | A sideloaded app can't replace itself, so it shows what's new with links to the new `.ipa` and Sideloadly. |
 
+## Spotify playlists and albums
+
+Spotify audio can't be downloaded, so every Spotify song is matched on YouTube. Pulse reads title, artist and length, searches the top 6 results, and keeps the first one within 15 s of the length (falling back to the top hit). A search like that is one song, never a playlist. Playlists and albums are read from Spotify's embed page (`open.spotify.com/embed/<type>/<id>`, the `__NEXT_DATA__` JSON; `parseSpotifyList`). That page carries the whole album, or the first 100 songs of a playlist. Each song is then matched like a single link (`runSpotifyList` on desktop and Android) and added to a playlist keyed by the link without `?si=`, in Spotify's order. Each saved song remembers its Spotify id (`spotifyId` on desktop, `sourceUrl` = the track link on Android), so the same Spotify song is never fetched twice and pasting a list again only fetches what's new.
+
 ## Removed songs and duplicates
 
 Every device keeps a list of removed songs, `[{key, at}]` (`removedSongs` in the desktop library, `Removals` prefs on Android, `Library.removed` on iPhone). Removing a song adds its key, unless another copy of the same file is still in the library. The list travels both ways in every sync (`removed` in the manifest and in the merge request and answer), and the newest removal per key wins (`mergeRemoved`, kept to 5000 entries). A device removes any song on the list that it got **before** the removal time. A copy added after it (downloaded or received again) cancels the removal (`stillRemoved`, which uses `addedAt` on the wire).

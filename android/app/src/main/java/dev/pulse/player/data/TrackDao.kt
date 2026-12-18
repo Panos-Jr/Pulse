@@ -69,6 +69,10 @@ interface TrackDao {
     @Query("UPDATE tracks SET contentHash = :hash, hashSize = :size WHERE id = :id")
     suspend fun setHash(id: String, hash: String, size: Long)
 
+    /** A song downloaded from this page (e.g. https://open.spotify.com/track/<id>), if it's still here. */
+    @Query("SELECT * FROM tracks WHERE sourceUrl = :url AND uri != '' LIMIT 1")
+    suspend fun bySource(url: String): Track?
+
     @Query("SELECT * FROM tracks WHERE id = :id OR syncKey = :key LIMIT 1")
     suspend fun byKey(id: String, key: String): Track?
 

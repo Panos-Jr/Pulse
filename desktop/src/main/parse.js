@@ -98,6 +98,30 @@ function parseSpotify(html) {
   return { title, artist, durationSec: parseInt(meta(html, 'music:duration'), 10) || 0 };
 }
 
+/**
+ * A Spotify playlist or album from its embed page (open.spotify.com/embed/playlist/<id>): name and songs.
+ * The page carries the whole album, or the first 100 songs of a playlist. Null if the page changed.
+ */
+function parseSpotifyList(html) {
+  const m = /<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/.exec(html || '');
+  if (!m) return null;
+  let e; try { e = JSON.parse(m[1])?.props?.pageProps?.state?.data?.entity; } catch { return null; }
+  if (!e || !Array.isArray(e.trackList) || !['playlist', 'album'].includes(e.type)) return null;
+  const tracks = e.trackList.filter((t) => t && t.title && (t.entityType || 'track') === 'track').map((t, i) => ({
+    spotifyId: String(t.uri || '').split(':').pop() || null,
+    title: String(t.title).trim(),
+    artist: String(t.subtitle || '').replace(/\u00a0/g, ' ').split(',')[0].trim(),
+    durationSec: Math.round((+t.duration || 0) / 1000),
+    index: i + 1,
+  }));
+  return { type: e.type, name: String(e.name || e.title || 'Spotify playlist').trim(), tracks, maybeMore: e.type === 'playlist' && tracks.length >= 100 };
+}
+/** {type, id} of a Spotify playlist or album link, or null. */
+function spotifyList(url) {
+  const m = /open\.spotify\.com\/(?:intl-[\w-]+\/)?(?:embed\/)?(playlist|album)\/([A-Za-z0-9]+)/.exec(url || '');
+  return m ? { type: m[1], id: m[2] } : null;
+}
+
 // ── Errors ──────────────────────────────────────────────────
 function isYoutubeBlock(raw) {
   const s = (raw || '').toLowerCase();
@@ -166,6 +190,6 @@ const localId = (path) => {
 
 module.exports = {
   MARK, SEP, NOW, DOWNLOAD_FIELDS, SEARCH_FIELDS, SOURCES, template, cleanMeta, parseDownload, parseSearch,
-  parseItem, parsePercent, parseSpotify, decodeEntities, isYoutubeBlock, friendlyError, parseLrc,
+  parseItem, parsePercent, parseSpotify, parseSpotifyList, spotifyList, decodeEntities, isYoutubeBlock, friendlyError, parseLrc,
   isAudio, ext, mime, fileName, guessFromFileName, localId,
 };

@@ -313,7 +313,7 @@ fun AddLinkSheet(onDismiss: () -> Unit, onSubmit: (String) -> Boolean) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface1) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).imePadding()) {
             Text("Add music", style = MaterialTheme.typography.headlineSmall)
-            Text("YouTube, YouTube Music, SoundCloud or a Spotify track link", color = TextDim, style = MaterialTheme.typography.bodyMedium)
+            Text("YouTube, YouTube Music, SoundCloud or a Spotify song, playlist or album link", color = TextDim, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(16.dp))
             OutlinedTextField(
                 value = text, onValueChange = { text = it },

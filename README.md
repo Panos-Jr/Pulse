@@ -19,7 +19,7 @@ A music player for Android, iPhone, Windows, macOS and Linux, with downloads fro
 
 **Get music**
 - Search YouTube and SoundCloud in the app, paste a link, or share one from another app. Whole playlists work too, and arrive as Pulse playlists in their original order.
-- Spotify track links are matched to the same song by title, artist and length.
+- Spotify songs, playlists and albums: each song is matched on YouTube by title, artist and length; a playlist or album becomes a playlist in your library (up to the first 100 songs of a playlist, which is all Spotify shares without an account).
 - Audio only, best quality, no re-encoding. Files are named `Artist - Title` in `Music/Pulse`.
 - Bring your own music: import files or folders, or just drop them into `Music/Pulse`.
 

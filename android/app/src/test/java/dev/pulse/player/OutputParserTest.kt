@@ -85,3 +85,22 @@ class PlaylistParsingTest {
         org.junit.Assert.assertNull(OutputParser.parseItem("[download]   6.7% of ~  11.21KiB at 3.40KiB/s"))
     }
 }
+
+class SpotifyListTest {
+    private fun fixture(name: String) = generateSequence(java.io.File("").absoluteFile) { it.parentFile }
+        .map { java.io.File(it, "desktop/test/fixtures/$name") }.first { it.exists() }.readText()
+
+    @Test fun readsAnAlbumFromTheEmbedPage() {
+        val l = OutputParser.parseSpotifyList(fixture("spotify-embed-album.html"))!!
+        assertEquals("album", l.type); assertEquals("The Dark Side of the Moon", l.name)
+        assertEquals(4, l.tracks.size); assertFalse(l.maybeMore)
+        val t = l.tracks[1]
+        assertEquals("Breathe (In the Air)", t.title); assertEquals("Pink Floyd", t.artist)
+        assertEquals(170L, t.durationSec); assertEquals(2, t.index); assertEquals("2ctvdKmETyOzPb2GiJJT53", t.spotifyId)
+    }
+
+    @Test fun aChangedPageIsNull() {
+        assertNull(OutputParser.parseSpotifyList("<html>nothing here</html>"))
+        assertNull(OutputParser.parseSpotifyList("""<script id="__NEXT_DATA__" type="application/json">{"props":{}}</script>"""))
+    }
+}

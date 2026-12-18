@@ -817,4 +817,8 @@ D = {
 ('A/ui/LibraryViewModel.kt','refreshHeld'): 'Reloads the songs a computer removed that wait for remove or keep.',
 ('A/ui/SyncScreen.kt','setAutoData'): 'Turns automatic syncs on mobile data on or off.',
 ('I/Sync/SyncManager.swift','setSyncOnMobileData'): 'Turns automatic syncs on mobile data on or off.',
+('D/main/downloader.js','enough'): 'Whether the job already has every song it expects (no retry needed).',
+('A/data/TrackDao.kt','bySource'): 'A song downloaded from this page (e.g. a Spotify track link), if still in the library.',
+('A/download/DownloadWorker.kt','savePlaylist'): 'Writes the Spotify playlist with the songs found so far, in Spotify order.',
+('A/download/OutputParser.kt','SpotifyList'): 'A Spotify playlist or album: type, name, songs, and whether Spotify left songs out (100-song limit).',
 }
