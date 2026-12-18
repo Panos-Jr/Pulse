@@ -37,6 +37,7 @@ A music player for Android, iPhone, Windows, macOS and Linux, with downloads fro
 - The newest edit wins, playlist deletions sync, and song deletions never do.
 - Pair a phone with as many computers as you like: "Sync all" makes every computer and the phone end up with the same music, likes and playlists.
 - Phone to phone (iPhone or Android, same Wi-Fi): merge two phones' libraries, or send another phone a few songs or playlists. One phone hosts a short session with a code.
+- Songs you remove stay removed on every device, and **Find duplicates** cleans up songs that are in your library twice.
 - Cover art: find it online (Apple Music, Deezer) or use your own image; changes sync everywhere.
 - Lyrics and covers are found even when a song came from a channel that isn't the artist.
 - Updates: every app checks for new versions. Desktop installs with one click and restarts; Android downloads and installs in place; iPhone links to the new .ipa.

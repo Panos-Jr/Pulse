@@ -64,6 +64,14 @@ Every release publishes `latest.json` at a fixed link, `https://github.com/Panos
 | Android (⟦A/update/Updater.kt:Updater⟧) | Checks every 12 h, downloads the APK for the phone's CPU, verifies it (⟦A/update/Updates.kt:saveVerified⟧) and installs it through `PackageInstaller` (Android asks you to confirm). In-place updates keep the library, which needs every release signed with the same key (the `PULSE_KEYSTORE…` secrets). |
 | iPhone (⟦I/Core/Updates.swift:UpdateChecker⟧) | A sideloaded app can't replace itself, so it shows what's new with links to the new `.ipa` and Sideloadly. |
 
+## Removed songs and duplicates
+
+Every device keeps a list of removed songs, `[{key, at}]` (`removedSongs` in the desktop library, `Removals` prefs on Android, `Library.removed` on iPhone). Removing a song adds its key, unless another copy of the same file is still in the library. The list travels both ways in every sync (`removed` in the manifest and in the merge request and answer), and the newest removal per key wins (`mergeRemoved`, kept to 5000 entries). A device removes any song on the list that it got **before** the removal time. A copy added after it (downloaded or received again) cancels the removal (`stillRemoved`, which uses `addedAt` on the wire).
+
+Each song on the wire also carries `hash`, the content fingerprint of its file (cached per file). The phone matches the other side's songs by key or by hash. When the same file has different keys, the phone adopts the other side's key (`adoptKey`). This happens, for example, after a reinstall, when the phone only knows a download by its content. The hub's `receiveFile` refuses a second upload of a key that is still arriving, or of a file it already has under another key. On Android, a scan never re-adds a removed file (the `ignored` set). On desktop, imported files you removed are kept in `ignoredPaths`.
+
+**Find duplicates** (`findDuplicates` in main.js, `Removals.group` on Android) groups songs that are the same file, or that have the same cleaned title and artist with lengths within 2 s. Copy suffixes like " (1)" and " 2" are ignored when comparing titles. The best copy of each group comes first (likes, lyrics, cover, plays, no suffix). Removing the others goes through the normal removal, so other devices follow.
+
 ## Shared rules (two languages, one behaviour)
 
 The apps share no code (the iPhone app adds Swift versions of LRC parsing, sync keys and merge rules, pinned by the same fixtures), but a few rules must behave **identically**. Each is implemented twice and pinned by tests with the same fixtures:

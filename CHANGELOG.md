@@ -4,7 +4,11 @@ Each section is shown in the apps' update prompt and on the release page.
 
 ## 1.3.1
 
-- Desktop: opening Settings no longer freezes the rest of the window (buttons, highlights and the volume slider stopped updating until restart).
+- Songs you remove stay removed. The removal is passed on in every sync, so your computers and phones remove the song too instead of sending it back. A song you download again later comes back as normal.
+- No more duplicate copies after syncing. The same file is now recognised on every device by its content, even after a reinstall when the phone has forgotten where a song came from. A transfer that timed out and was retried is saved only once.
+- Android: the scan when Pulse opens no longer brings back songs you removed.
+- New: **Find duplicates** (desktop: Settings or the library menu; Android: ⋮ menu). It lists songs that are in your library twice (the same file, or the same title, artist and length, including "Faint (1)" or "Higher 2" style copies) and keeps the best copy of each.
+- Desktop: opening Settings no longer freezes the rest of the window (buttons, highlights and the volume slider stopped updating until a restart).
 - Desktop: a problem in one screen now shows a message there instead of freezing the whole app.
 
 ## 1.3.0
