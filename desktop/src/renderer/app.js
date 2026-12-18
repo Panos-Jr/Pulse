@@ -1,9 +1,18 @@
-import { html, render } from '../../node_modules/htm/preact/standalone.module.js';
+import { html, render, Component } from '../../node_modules/htm/preact/standalone.module.js';
 import { A, bump, call, api, player, useApp, setLibrary, go, closeAll, toast, addDownload, newPlaylist, removeTracks, viewTracks, playIds } from './core.js';
 import {
   TitleBar, Sidebar, ListView, SearchView, DownloadsView, InsightsView, SettingsView, PlayerBar, EqPopover, NowPlaying,
   QueuePanel, ContextMenu, Dialog, Palette, Toasts, UpdateCard,
 } from './ui.js';
+
+/** Catches a crash inside one screen so the rest of the app keeps updating; shows what broke instead. */
+class Safe extends Component {
+  componentDidCatch(e) { console.error(e); this.setState({ error: e?.message || String(e) }); }
+  render({ children }, { error }) {
+    return error ? html`<section class="view"><h2>This page hit a problem</h2><p class="dim">${error}</p>
+      <button class="btn" onClick=${() => this.setState({ error: null })}>Try again</button></section>` : children;
+  }
+}
 
 function App() {
   useApp();
@@ -11,7 +20,7 @@ function App() {
   const View = v === 'search' ? SearchView : v === 'downloads' ? DownloadsView : v === 'settings' ? SettingsView : v === 'insights' ? InsightsView : ListView;
   return html`
     <${TitleBar} /><${Sidebar} />
-    <main key=${`${A.view.name}:${A.view.id || ''}`}><${View} /></main>
+    <main key=${`${A.view.name}:${A.view.id || ''}`}><${Safe}><${View} /></${Safe}></main>
     <${PlayerBar} />
     ${A.np && player.track && html`<${NowPlaying} />`}
     ${A.queueOpen && html`<${QueuePanel} />`}

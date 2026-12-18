@@ -2,6 +2,11 @@
 
 Each section is shown in the apps' update prompt and on the release page.
 
+## 1.3.1
+
+- Desktop: opening Settings no longer freezes the rest of the window (buttons, highlights and the volume slider stopped updating until restart).
+- Desktop: a problem in one screen now shows a message there instead of freezing the whole app.
+
 ## 1.3.0
 - Cover art: find it online (Apple Music, Deezer) or choose your own image, on every app; changes sync
 - Lyrics and covers are found even when the uploader isn't the artist (title-only search, matched by length)

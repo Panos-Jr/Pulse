@@ -206,7 +206,7 @@ flowchart TB
 - **Song table:** virtualised. Only the visible rows plus 8 above and below are rendered, at a fixed 54 px row height ([`TrackTable`](desktop/src/renderer/ui.js#L91)), so it stays smooth with tens of thousands of songs. Selection works like a file explorer, and dragging sends `application/x-pulse-tracks`.
 - **Windows:** frameless with custom controls, except macOS (traffic lights). The overlay is transparent and always on top at `screen-saver` level, visible on full-screen spaces. Locking it calls `setIgnoreMouseEvents(true, {forward: true})` ([`applyOverlayLock`](desktop/src/main/main.js#L136)).
 - **Accent colour:** the cover is drawn at 24×24 and pixels are bucketed into 18 hues. The bucket that's both popular and saturated wins, pinned to 72 % lightness ([`applyAccent`](desktop/src/renderer/core.js#L151)).
-- **Input:** global keys ([`App`](desktop/src/renderer/app.js#L8) and the listeners after it), Ctrl+V anywhere for links, drag and drop of files, folders or links, and a command palette ([`Palette`](desktop/src/renderer/ui.js#L612)). Global hotkeys are registered in the main process.
+- **Input:** global keys ([`App`](desktop/src/renderer/app.js#L17) and the listeners after it), Ctrl+V anywhere for links, drag and drop of files, folders or links, and a command palette ([`Palette`](desktop/src/renderer/ui.js#L614)). Global hotkeys are registered in the main process.
 
 **Packaging:** electron-builder. `scripts/fetch-ytdlp.js` drops each platform's yt-dlp into `vendor/<os>`, which ships as `resources/bin`. On first run it's copied to the app's data folder so it can self-update without admin rights ([`_install`](desktop/src/main/engine.js#L27)).
 
@@ -622,9 +622,12 @@ Every function and class, by file. Click a name to jump to its line.
 
 | Name | | What it does |
 |---|---|---|
-| [`App`](desktop/src/renderer/app.js#L8) |  | Root component: titlebar, sidebar, current view, player bar and every overlay (now playing, queue, EQ, menus, palette, dialogs, drop zone, toasts). |
-| [`typing`](desktop/src/renderer/app.js#L67) |  | ── Keyboard ────────────────────────────────────────────────── |
-| [`external`](desktop/src/renderer/app.js#L118) |  | True for drags coming from outside the app (files, links) as opposed to internal song drags. |
+| [`Safe`](desktop/src/renderer/app.js#L9) | class | Catches a crash inside one screen so the rest of the app keeps updating; shows what broke instead. */ |
+| [`componentDidCatch`](desktop/src/renderer/app.js#L10) |  |  |
+| [`render`](desktop/src/renderer/app.js#L11) |  |  |
+| [`App`](desktop/src/renderer/app.js#L17) |  | Root component: titlebar, sidebar, current view, player bar and every overlay (now playing, queue, EQ, menus, palette, dialogs, drop zone, toasts). |
+| [`typing`](desktop/src/renderer/app.js#L76) |  | ── Keyboard ────────────────────────────────────────────────── |
+| [`external`](desktop/src/renderer/app.js#L127) |  | True for drags coming from outside the app (files, links) as opposed to internal song drags. |
 
 #### [`renderer/core.js`](desktop/src/renderer/core.js)
 
@@ -760,29 +763,29 @@ Every function and class, by file. Click a name to jump to its line.
 | [`InsightsView`](desktop/src/renderer/ui.js#L278) |  | ── Insights ────────────────────────────────────────────────── |
 | [`val`](desktop/src/renderer/ui.js#L290) |  | Bar value for an artist: plays when any exist, else song count. |
 | [`Stat`](desktop/src/renderer/ui.js#L292) |  | One number tile on the Insights page. |
-| [`SettingsView`](desktop/src/renderer/ui.js#L313) |  | ── Settings ────────────────────────────────────────────────── |
-| [`Row`](desktop/src/renderer/ui.js#L315) |  | A settings row (title, explanation, controls). |
-| [`Toggle`](desktop/src/renderer/ui.js#L316) |  | A settings switch bound to one boolean setting. |
-| [`update`](desktop/src/renderer/ui.js#L317) |  | Forces a download-engine update and shows the resulting version. |
-| [`updateLabel`](desktop/src/renderer/ui.js#L348) |  | ── Updates ─────────────────────────────────────────────────── |
-| [`startUpdate`](desktop/src/renderer/ui.js#L349) |  | "Update & restart" (installs) or "Download" (opens the release page) depending on how Pulse was installed. |
-| [`UpdateRow`](desktop/src/renderer/ui.js#L355) |  | Settings row: current version, update status, Check now / Update. |
-| [`UpdateCard`](desktop/src/renderer/ui.js#L367) |  | A card above the player bar when a new version is out: what's new, and one click to install. */ |
-| [`SyncSection`](desktop/src/renderer/ui.js#L386) |  | ── Phone sync (Settings) ───────────────────────────────── |
-| [`ago`](desktop/src/renderer/ui.js#L390) |  | "synced 12 min ago" formatting for paired phones. |
-| [`PlayerBar`](desktop/src/renderer/ui.js#L409) |  | ── Player bar ──────────────────────────────────────────────── |
-| [`EqPopover`](desktop/src/renderer/ui.js#L447) |  | ── EQ / speed / sleep popover ──────────────────────────────── |
-| [`NowPlaying`](desktop/src/renderer/ui.js#L474) |  | ── Full-screen player with lyrics + visualizer ─────────────── |
-| [`draw`](desktop/src/renderer/ui.js#L489) |  | Visualizer frame: reads the analyser's spectrum and draws 96 rounded bars on a log-ish frequency spread. |
-| [`QueuePanel`](desktop/src/renderer/ui.js#L552) |  | ── Queue drawer ────────────────────────────────────────────── |
-| [`ContextMenu`](desktop/src/renderer/ui.js#L564) |  | ── Context menu ────────────────────────────────────────────── |
-| [`Dialog`](desktop/src/renderer/ui.js#L578) |  | ── Dialogs ─────────────────────────────────────────────────── |
-| [`done`](desktop/src/renderer/ui.js#L580) |  | Closes the dialog and resolves its promise. |
-| [`key`](desktop/src/renderer/ui.js#L585) |  | Escape closes the dialog. |
-| [`f`](desktop/src/renderer/ui.js#L592) |  | Binds one form field of the edit dialog. |
-| [`Palette`](desktop/src/renderer/ui.js#L612) |  | ── Command palette (Ctrl+K) ────────────────────────────────── |
-| [`run`](desktop/src/renderer/ui.js#L639) |  | Runs the highlighted palette item and closes the palette. |
-| [`Toasts`](desktop/src/renderer/ui.js#L651) |  | Renders the toast stack. |
+| [`Row`](desktop/src/renderer/ui.js#L314) |  | ── Settings ────────────────────────────────────────────────── One settings line: title, optional explanation, and its control on the right. */ |
+| [`SettingsView`](desktop/src/renderer/ui.js#L316) |  |  |
+| [`Toggle`](desktop/src/renderer/ui.js#L318) |  | A settings switch bound to one boolean setting. |
+| [`update`](desktop/src/renderer/ui.js#L319) |  | Forces a download-engine update and shows the resulting version. |
+| [`updateLabel`](desktop/src/renderer/ui.js#L350) |  | ── Updates ─────────────────────────────────────────────────── |
+| [`startUpdate`](desktop/src/renderer/ui.js#L351) |  | "Update & restart" (installs) or "Download" (opens the release page) depending on how Pulse was installed. |
+| [`UpdateRow`](desktop/src/renderer/ui.js#L357) |  | Settings row: current version, update status, Check now / Update. |
+| [`UpdateCard`](desktop/src/renderer/ui.js#L369) |  | A card above the player bar when a new version is out: what's new, and one click to install. */ |
+| [`SyncSection`](desktop/src/renderer/ui.js#L388) |  | ── Phone sync (Settings) ───────────────────────────────── |
+| [`ago`](desktop/src/renderer/ui.js#L392) |  | "synced 12 min ago" formatting for paired phones. |
+| [`PlayerBar`](desktop/src/renderer/ui.js#L411) |  | ── Player bar ──────────────────────────────────────────────── |
+| [`EqPopover`](desktop/src/renderer/ui.js#L449) |  | ── EQ / speed / sleep popover ──────────────────────────────── |
+| [`NowPlaying`](desktop/src/renderer/ui.js#L476) |  | ── Full-screen player with lyrics + visualizer ─────────────── |
+| [`draw`](desktop/src/renderer/ui.js#L491) |  | Visualizer frame: reads the analyser's spectrum and draws 96 rounded bars on a log-ish frequency spread. |
+| [`QueuePanel`](desktop/src/renderer/ui.js#L554) |  | ── Queue drawer ────────────────────────────────────────────── |
+| [`ContextMenu`](desktop/src/renderer/ui.js#L566) |  | ── Context menu ────────────────────────────────────────────── |
+| [`Dialog`](desktop/src/renderer/ui.js#L580) |  | ── Dialogs ─────────────────────────────────────────────────── |
+| [`done`](desktop/src/renderer/ui.js#L582) |  | Closes the dialog and resolves its promise. |
+| [`key`](desktop/src/renderer/ui.js#L587) |  | Escape closes the dialog. |
+| [`f`](desktop/src/renderer/ui.js#L594) |  | Binds one form field of the edit dialog. |
+| [`Palette`](desktop/src/renderer/ui.js#L614) |  | ── Command palette (Ctrl+K) ────────────────────────────────── |
+| [`run`](desktop/src/renderer/ui.js#L641) |  | Runs the highlighted palette item and closes the palette. |
+| [`Toasts`](desktop/src/renderer/ui.js#L653) |  | Renders the toast stack. |
 
 ### Android
 
@@ -1911,4 +1914,4 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Toast`](ios/Pulse/Views/Theme.swift#L49) | class | The capsule message shown at the top. |
 | [`EmptyState`](ios/Pulse/Views/Theme.swift#L59) | class | Icon + title + message for empty lists. |
 
-<sub>1072 functions and classes indexed.</sub>
+<sub>1075 functions and classes indexed.</sub>

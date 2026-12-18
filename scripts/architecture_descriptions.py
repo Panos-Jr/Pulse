@@ -786,4 +786,6 @@ D = {
 ('D/main/updater.js','run'): 'Runs a command and resolves when it exits successfully.',
 ('D/main/artwork.js','Artwork'): 'Cover art for desktop songs: search online, apply a result, use an image file, or fill every missing cover in the background.',
 ('D/main/updater.js','Updater'): 'Checks latest.json, downloads and verifies the right file for this install, installs it and restarts Pulse.',
+('D/renderer/app.js','Safe'): 'Catches a crash inside one screen so the rest of the window keeps updating, and shows the error there.',
+('D/renderer/ui.js','Row'): 'One settings line: title, optional explanation, control on the right.',
 }

@@ -310,9 +310,11 @@ export function InsightsView() {
 }
 
 // ── Settings ──────────────────────────────────────────────────
+/** One settings line: title, optional explanation, and its control on the right. */
+const Row = ({ title, sub, children }) => html`<div class="setrow"><div class="grow"><div style="font-weight:600">${title}</div>${sub && html`<div class="sub">${sub}</div>`}</div>${children}</div>`;
+
 export function SettingsView() {
   const s = A.lib.settings; const [engine, setEngine] = useState(A.info.engine);
-  const Row = ({ title, sub, children }) => html`<div class="setrow"><div class="grow"><div style="font-weight:600">${title}</div>${sub && html`<div class="sub">${sub}</div>`}</div>${children}</div>`;
   const Toggle = ({ k }) => html`<button class=${`switch ${s[k] ? 'on' : ''}`} onClick=${() => { call('settings:set', { [k]: !s[k] }); if (k === 'accentFromArt') setTimeout(() => import('./core.js').then((m) => player.current && m.applyAccent(player.current)), 100); }} />`;
   const update = async () => { const r = await call('engine:update'); setEngine(r?.version || engine); toast(r?.ok ? `Engine: ${r.version}` : `Update failed: ${r?.output || ''}`, r?.ok ? 'ok' : 'error'); };
   const keys = [['Space', 'Play / pause'], ['← →', 'Seek 5 s'], ['Ctrl + ← →', 'Previous / next'], ['↑ ↓', 'Volume'], ['M', 'Mute'], ['S / R', 'Shuffle / repeat'], ['L', 'Full-screen lyrics'], ['Q', 'Queue'], ['Ctrl + K', 'Command palette'], ['Ctrl + F', 'Filter songs'], ['Ctrl + N', 'New playlist'], ['Ctrl + V', 'Download a copied link'], ['Delete', 'Remove selected'], ['Ctrl + Alt + L', 'Desktop lyrics (global)'], ['Ctrl + Alt + P / ← / →', 'Play / prev / next (global)']];

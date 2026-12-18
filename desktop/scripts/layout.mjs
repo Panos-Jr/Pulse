@@ -23,6 +23,17 @@ const win = await app.firstWindow();
 await win.waitForSelector('.row', { timeout: 20000 });
 await win.waitForTimeout(1200);
 
+// every screen must render without a script error (one error freezes the whole window)
+const pageErrors = [];
+win.on('pageerror', (e) => pageErrors.push(e.message));
+for (const name of ['Search online', 'Downloads', 'Liked songs', 'Recently added', 'Most played', 'Insights', 'Settings', 'Library']) {
+  await win.locator('aside, .sidebar, nav').getByText(name, { exact: true }).first().click();
+  await win.waitForTimeout(400);
+  if (await win.getByText('This page hit a problem').count()) pageErrors.push(await win.locator('main .dim').first().innerText());
+  if (pageErrors.length) { console.log('✗ screen', name, pageErrors.join('; ')); process.exit(1); }
+  console.log('✓ screen', name);
+}
+
 const SIZES = [[1920, 1080], [1917, 1020], [1536, 864], [1366, 768], [1280, 720], [1440, 600], [1024, 768], [900, 700], [800, 600], [1600, 1200]];
 const BLOCKS = ['.np .bigart', '.np .titles', '.np .lyrics-wrap .nolyr > div', '.np .lyrics-wrap .lyrics', '.np .bottom .seek', '.np .bottom .controls'];
 let bad = 0;
@@ -50,5 +61,6 @@ for (const song of ['Neon Skyline', 'Bicycles']) {
   await win.keyboard.press('Escape');
 }
 await app.close();
+if (pageErrors.length) { bad++; console.log('✗ script errors:', pageErrors.join('; ')); }
 console.log(bad ? `${bad} layouts broken` : 'all layouts clean');
 process.exit(bad ? 1 : 0);
