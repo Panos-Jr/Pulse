@@ -166,7 +166,9 @@ class SyncServer extends EventEmitter {
     if (String(code) !== p.code) return this.fail(res, 403, 'Wrong code');
     const token = crypto.randomBytes(32).toString('hex');
     const dev = { id: crypto.randomUUID(), name: String(device || 'Phone').slice(0, 60), tokenHash: sha256(token), pairedAt: Date.now(), lastSync: null };
-    this.store.setSettings({ syncDevices: [...(this.store.settings.syncDevices || []), dev] });
+    // the same phone pairing again (after a reinstall it has lost its old token): replace its old entry
+    const others = (this.store.settings.syncDevices || []).filter((d) => d.name !== dev.name);
+    this.store.setSettings({ syncDevices: [...others, dev] });
     this.pairing = null;
     this.changed();
     this.emit('paired', dev.name);

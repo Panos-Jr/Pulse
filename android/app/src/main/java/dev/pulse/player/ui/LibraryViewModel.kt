@@ -84,6 +84,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             messages.tryEmit("Lyrics are kept as .lrc files now · ${r.written} saved" + if (r.read > 0) ", ${r.read} read back" else "")
         }
     }
+    /** .lrc files are on by default: Pulse asks once for the Music/Pulse folder (Android needs that for non-audio files). */
+    private val lrcPrefs = pulse.getSharedPreferences("lrc", android.content.Context.MODE_PRIVATE)
+    val askLrc = MutableStateFlow(!pulse.importer.lrcFiles.enabled && !lrcPrefs.getBoolean("asked", false))
+    fun lrcAsked() { lrcPrefs.edit().putBoolean("asked", true).apply(); askLrc.value = false }
     fun stopLrc() { pulse.importer.lrcFiles.forget(); lrcEnabled.value = false; messages.tryEmit("Pulse no longer writes .lrc files") }
 
     // ── cover art ──

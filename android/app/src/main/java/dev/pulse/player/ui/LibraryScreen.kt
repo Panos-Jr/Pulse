@@ -69,6 +69,19 @@ fun LibraryScreen(vm: LibraryViewModel, padding: PaddingValues, onSearchOnline: 
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { vm.importFolder(it) }
     val pickLrcFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { vm.grantLrc(it) }
     val lrcOn by vm.lrcEnabled.collectAsStateWithLifecycle()
+    val askLrc by vm.askLrc.collectAsStateWithLifecycle()
+    val hasSongs = vm.tracks.collectAsStateWithLifecycle().value.isNotEmpty()
+    if (askLrc && hasSongs) AlertDialog(
+        onDismissRequest = vm::lrcAsked,
+        title = { Text("Keep lyrics with your songs") },
+        text = { Text("Pulse saves lyrics as .lrc files next to your songs in Music › Pulse, so they're never lost and other players can show them too. " +
+            "Android asks you to allow that folder once: tap “Use this folder” on the next screen.") },
+        confirmButton = { TextButton(onClick = {
+            vm.lrcAsked()
+            pickLrcFolder.launch(dev.pulse.player.library.LrcFiles(ctx.applicationContext as dev.pulse.player.PulseApp).initialUri())
+        }) { Text("Continue") } },
+        dismissButton = { TextButton(onClick = vm::lrcAsked) { Text("Not now") } },
+    )
 
     if (showStorageInfo) StorageInfoDialog(onDismiss = { showStorageInfo = false }, onRescan = { showStorageInfo = false; withAudioAccess(vm::rescan) })
     var menu by remember { mutableStateOf(false) }
