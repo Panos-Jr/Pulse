@@ -613,11 +613,11 @@ export function Dialog() {
     const n = d.remove.size;
     body = html`<h3>Duplicate songs</h3><p class="dim" style="margin-top:-6px">The best copy of each (likes, lyrics, cover) is kept. Ticked songs are removed here and on your other devices.</p>
       <div class="dupes">${d.groups.map((g) => html`<div class="dupgroup"><div class="duphead">${g.exact ? 'Same file' : 'Same song, different files'}</div>
-        ${g.ids.map((id) => { const t = A.byId.get(id); if (!t) return null; return html`<label class="duprow">
-          <input type="checkbox" checked=${d.remove.has(id)} onChange=${() => flip(id)} />
-          <${Art} t=${t} size="34" /><div class="grow" style="min-width:0"><div class="ellipsis">${t.title}</div><div class="dim ellipsis" style="font-size:12px">${t.artist}${t.album ? ` · ${t.album}` : ''} · ${fmt(t.durationMs)}${t.liked ? ' · ♥' : ''}${t.hasLyrics ? ' · lyrics' : ''}</div></div>
-          <span class="dim" style="font-size:12px">${d.remove.has(id) ? 'Remove' : 'Keep'}</span></label>`; })}</div>`)}</div>
-      <div class="actions"><button class="btn ghost" onClick=${() => done(null)}>Cancel</button><button class="btn primary danger" disabled=${!n} onClick=${() => done([...d.remove])}>Remove ${n} song${n === 1 ? '' : 's'}</button></div>`;
+        ${g.ids.map((id) => { const t = A.byId.get(id); if (!t) return null; return html`<div class="duprow" onClick=${() => flip(id)}>
+          <input type="checkbox" checked=${d.remove.has(id)} onClick=${(e) => e.stopPropagation()} onChange=${() => flip(id)} />
+          <${Art} t=${t} size="34" /><div style="flex:1;min-width:0"><div class="ellipsis">${t.title}</div><div class="dim ellipsis" style="font-size:12px">${t.artist}${t.album ? ` · ${t.album}` : ''} · ${fmt(t.durationMs)}${t.liked ? ' · ♥' : ''}${t.hasLyrics ? ' · lyrics' : ''}</div></div>
+          <span class="dim" style="font-size:12px">${d.remove.has(id) ? 'Remove' : 'Keep'}</span></div>`; })}</div>`)}</div>
+      <div class="actions"><button class="btn ghost" onClick=${() => done(null)}>Cancel</button><button class="btn danger" disabled=${!n} onClick=${() => done([...d.remove])}>Remove ${n} song${n === 1 ? '' : 's'}</button></div>`;
   }
   return html`<div class="scrim" onMouseDown=${(e) => e.target === e.currentTarget && done(d.type === 'confirm' ? false : null)} onKeyDown=${key}>
     <div class=${`dialog ${d.type === 'edit' || d.type === 'artwork' || d.type === 'duplicates' ? 'wide' : ''}`}>${body}</div></div>`;

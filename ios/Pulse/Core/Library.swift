@@ -78,10 +78,13 @@ final class Library {
     /// came from another device). Removing one of two copies of the same file removes nothing elsewhere.
     func remove(_ ids: Set<String>, record: Bool = true) {
         let gone = tracks.filter { ids.contains($0.id) }
-        let ident: [(key: String?, hash: String?)] = record ? gone.map { t in
-            let hash = t.contentHash ?? (try? SyncRules.contentKey(url(of: t)))
-            return (t.syncKey ?? hash, hash)
-        } : []
+        var ident: [(key: String?, hash: String?)] = []
+        if record {
+            for t in gone {
+                let hash: String? = t.contentHash ?? (try? SyncRules.contentKey(url(of: t)))
+                ident.append((key: t.syncKey ?? hash, hash: hash))
+            }
+        }
         for t in gone {
             try? FileManager.default.removeItem(at: url(of: t))
             try? FileManager.default.removeItem(at: url(of: t).deletingPathExtension().appendingPathExtension("lrc"))
@@ -92,11 +95,14 @@ final class Library {
             playlists[i].trackIds.removeAll(where: ids.contains); playlists[i].updatedAt = nowMs()
         }
         if record {
-            let keys = Set(tracks.compactMap(\.syncKey)), hashes = Set(tracks.compactMap(\.contentHash))
+            let keys = Set(tracks.compactMap(\.syncKey))
+            let hashes = Set(tracks.compactMap(\.contentHash))
             let now = nowMs()
-            let add = ident.compactMap { i -> Removal? in
-                guard let k = i.key, !keys.contains(k), !(i.hash.map(hashes.contains) ?? false) else { return nil }
-                return Removal(key: k, at: now)
+            var add: [Removal] = []
+            for i in ident {
+                guard let k = i.key, !keys.contains(k) else { continue }
+                if let h = i.hash, hashes.contains(h) { continue }   // another copy of the file is still here
+                add.append(Removal(key: k, at: now))
             }
             if !add.isEmpty { removed = SyncRules.mergeRemoved(removed, add) }
         }

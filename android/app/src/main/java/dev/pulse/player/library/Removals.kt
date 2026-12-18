@@ -96,12 +96,12 @@ class Removals(private val app: PulseApp) {
     companion object {
         /**
          * Duplicates: the same file (same content hash), or the same title + artist + length within 2 s
-         * (" (1)" style suffixes ignored). The best copy (liked, lyrics, cover, plays, no " (1)") is first.
+         * (copy suffixes like " (1)" or " 2" ignored, so "Higher 2" pairs with "Higher" only if artist and length match). The best copy (liked, lyrics, cover, plays, no " (1)") is first.
          */
         fun group(tracks: List<Track>, hash: (Track) -> String?): List<DupGroup> {
-            fun clean(s: String) = s.lowercase().replace(Regex("\\(\\d+\\)\\s*$"), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            fun clean(s: String) = s.lowercase().replace(Regex("\\s(\\(\\d+\\)|\\d)\\s*$"), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
             fun score(t: Track) = (if (t.liked) 8.0 else 0.0) + (if (t.lyricsSynced != null) 4.0 else if (t.lyricsPlain != null) 2.0 else 0.0) +
-                (if (t.artworkPath != null) 2.0 else 0.0) + minOf(t.plays, 50) / 100.0 - (if (Regex("\\(\\d+\\)\\s*$").containsMatchIn(t.title)) 3.0 else 0.0)
+                (if (t.artworkPath != null) 2.0 else 0.0) + minOf(t.plays, 50) / 100.0 - (if (Regex("\\s(\\(\\d+\\)|\\d)\\s*$").containsMatchIn(t.title)) 3.0 else 0.0)
             val parent = HashMap<String, String>(); tracks.forEach { parent[it.id] = it.id }
             fun root(x: String): String { var r = x; while (parent[r] != r) r = parent[r]!!; return r }
             fun join(a: String, b: String) { parent[root(a)] = root(b) }

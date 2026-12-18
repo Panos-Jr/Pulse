@@ -57,10 +57,15 @@ enum SyncRules {
     static func mergeRemoved(_ a: [Removal], _ b: [Removal]) -> [Removal] {
         var m: [String: Int64] = [:]
         for r in a + b where !r.key.isEmpty && r.at > 0 { m[r.key] = max(m[r.key] ?? 0, r.at) }
-        return m.map { Removal(key: $0.key, at: $0.value) }.sorted { $0.at > $1.at || ($0.at == $1.at && $0.key < $1.key) }.prefix(maxRemoved).map { $0 }
+        var out: [Removal] = m.map { Removal(key: $0.key, at: $0.value) }
+        out.sort { x, y in x.at != y.at ? x.at > y.at : x.key < y.key }
+        return Array(out.prefix(maxRemoved))
     }
     /// A removal stops counting once that song was added again after it.
-    static func stillRemoved(_ r: Removal, _ copies: [WireTrack]) -> Bool { !copies.contains { $0.key == r.key && ($0.addedAt ?? 0) > r.at } }
+    static func stillRemoved(_ r: Removal, _ copies: [WireTrack]) -> Bool {
+        for c in copies where c.key == r.key { if let at = c.addedAt, at > r.at { return false } }
+        return true
+    }
 
     /// Newest change (edit or deletion) wins; deletions stay as tombstones.
     static func mergePlaylists(_ local: [WirePlaylist], _ remote: [WirePlaylist]) -> [WirePlaylist] {

@@ -49,7 +49,8 @@ struct SyncEngine {
         let remote = try await api.manifest()
         // 1. songs removed on either side stay removed (a removal made before a copy was added again doesn't count)
         if !receiveOnly {
-            let removals = SyncRules.mergeRemoved(local.removed(), remote.removed ?? []).filter { SyncRules.stillRemoved($0, remote.tracks) }
+            let merged: [Removal] = SyncRules.mergeRemoved(local.removed(), remote.removed ?? [])
+            let removals: [Removal] = merged.filter { SyncRules.stillRemoved($0, remote.tracks) }
             await local.applyRemoved(removals)
         }
         // 2. the same file under different keys (e.g. after a reinstall): one song, using the other side's key
@@ -58,15 +59,25 @@ struct SyncEngine {
         for t in remote.tracks { if let h = t.hash, theirByHash[h] == nil { theirByHash[h] = t } }
         let theirKeys = Set(remote.tracks.map(\.key))
         var adopted = false
+        let mineKeys = Set(mine.map(\.key))
         for m in mine {
-            guard let h = m.hash, let r = theirByHash[h], !theirKeys.contains(m.key), r.key != m.key, !mine.contains(where: { $0.key == r.key }) else { continue }
+            guard let h = m.hash, let r = theirByHash[h] else { continue }
+            if theirKeys.contains(m.key) || r.key == m.key || mineKeys.contains(r.key) { continue }
             local.adoptKey(m.key, r.key); adopted = true
         }
         if adopted { mine = await local.tracks() }
         let gone = receiveOnly ? Set<String>() : Set(local.removed().map(\.key))
-        let myKeys = Set(mine.map(\.key)), myHashes = Set(mine.compactMap(\.hash)), theirHashes = Set(theirByHash.keys)
-        let toGet = remote.tracks.filter { !myKeys.contains($0.key) && !($0.hash.map(myHashes.contains) ?? false) && !gone.contains($0.key) }
-        let toSend = receiveOnly ? [] : mine.filter { !theirKeys.contains($0.key) && !($0.hash.map(theirHashes.contains) ?? false) && !gone.contains($0.key) }
+        let myKeys = Set(mine.map(\.key))
+        let myHashes = Set(mine.compactMap(\.hash))
+        let theirHashes = Set(theirByHash.keys)
+        /// Whether `t` is missing from a library with these keys and hashes, and wasn't removed.
+        func wanted(_ t: WireTrack, keys: Set<String>, hashes: Set<String>) -> Bool {
+            if keys.contains(t.key) || gone.contains(t.key) { return false }
+            if let h = t.hash, hashes.contains(h) { return false }
+            return true
+        }
+        let toGet: [WireTrack] = remote.tracks.filter { wanted($0, keys: myKeys, hashes: myHashes) }
+        let toSend: [WireTrack] = receiveOnly ? [] : mine.filter { wanted($0, keys: theirKeys, hashes: theirHashes) }
         let total = toGet.count + toSend.count
         var done = 0, got = 0, sent = 0, failed = 0
 
@@ -165,12 +176,17 @@ final class IOSSyncLocal: SyncLocal {
         return out
     }
     func removed() -> [Removal] {
-        let copies = library.tracks.compactMap { t in t.syncKey.map { WireTrack(key: $0, title: "", artist: "", ext: "", addedAt: t.addedAt) } }
+        var copies: [WireTrack] = []
+        for t in library.tracks { if let k = t.syncKey { copies.append(WireTrack(key: k, title: "", artist: "", ext: "", addedAt: t.addedAt)) } }
         return library.removed.filter { SyncRules.stillRemoved($0, copies) }
     }
     func applyRemoved(_ all: [Removal]) async {
-        let keep = all.filter { r in track(forKey: r.key).map { $0.addedAt <= r.at } ?? true }
-        let gone = Set(keep.compactMap { track(forKey: $0.key)?.id })
+        var keep: [Removal] = [], gone = Set<String>()
+        for r in all {
+            guard let t = track(forKey: r.key) else { keep.append(r); continue }
+            if t.addedAt > r.at { continue }   // added again after it was removed: the removal is over
+            keep.append(r); gone.insert(t.id)
+        }
         library.setRemoved(keep)
         if !gone.isEmpty { library.remove(gone, record: false) }
     }
@@ -204,11 +220,12 @@ final class IOSSyncLocal: SyncLocal {
             try? FileManager.default.removeItem(at: library.artDir.appendingPathComponent(a))
             if (try? FileManager.default.moveItem(at: art, to: library.artDir.appendingPathComponent(a))) != nil { artName = a }
         }
+        let hashSize: Int64? = t.hash == nil ? nil : t.size
         library.upsert(Track(id: id, title: t.title, artist: t.artist, album: t.album, durationMs: t.durationMs, file: name, art: artName,
                              origin: .synced, lyricsSynced: t.lyricsSynced, lyricsPlain: t.lyricsPlain,
                              lyricsState: (t.lyricsSynced ?? t.lyricsPlain) != nil ? .found : .notFetched,
                              lyricsAt: t.lyricsAt, lyricsOffsetMs: t.lyricsOffsetMs, liked: t.liked, likedAt: t.likedAt,
-                             plays: t.plays, syncKey: t.key, artAt: t.artAt, contentHash: t.hash, hashSize: t.hash != nil ? t.size : nil))
+                             plays: t.plays, syncKey: t.key, artAt: t.artAt, contentHash: t.hash, hashSize: hashSize))
         library.writeLrc(id)
     }
     func attachArt(_ key: String, art: URL, artAt: Int64) {

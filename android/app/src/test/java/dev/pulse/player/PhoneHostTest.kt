@@ -186,14 +186,17 @@ class DuplicatesTest {
             t("1", "Faint (2)"), t("2", "Faint", lyrics = true), t("3", "Faint (1)", ms = 163_000),
             t("4", "Faint", ms = 200_000),                          // a different version (live, 3:20): not a duplicate
             t("5", "Numb", liked = true), t("6", "Numb song copy"), // same file, different names
+            t("7", "Higher", "Creed", 326_000), t("8", "Higher 2", "Creed", 326_000),   // a " 2" copy
+            t("9", "Song 2", "Blur", 121_000),                     // a real title ending in 2: left alone
         )
         val hash = mapOf("5" to "H", "6" to "H")
         val g = dev.pulse.player.library.Removals.group(tracks) { hash[it.id] }
-        assertEquals(2, g.size)
+        assertEquals(3, g.size)
+        assertEquals(listOf("7", "8"), g.first { it.tracks.any { t -> t.id == "7" } }.tracks.map { it.id })
         val faint = g.first { it.tracks.size == 3 }
         assertEquals("2", faint.tracks.first().id)                 // lyrics, no " (n)"
         assertFalse(faint.exact)
-        val numb = g.first { it.tracks.size == 2 }
+        val numb = g.first { it.tracks.any { t -> t.id == "5" } }
         assertTrue(numb.exact); assertEquals("5", numb.tracks.first().id)
     }
 }

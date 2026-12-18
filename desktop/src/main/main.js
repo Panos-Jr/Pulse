@@ -206,8 +206,9 @@ async function removeTracks(ids, { record = true } = {}) {
 function findDuplicates() {
   if (!sync) return [];
   const score = (t) => (t.liked ? 8 : 0) + (t.lyricsSynced ? 4 : t.lyricsPlain ? 2 : 0) + (t.art ? 2 : 0) + (t.album ? 1 : 0)
-    + Math.min(t.plays || 0, 50) / 100 - (/\(\d+\)\s*$/.test(t.title || '') ? 3 : 0);
-  const clean = (x) => String(x || '').toLowerCase().replace(/\(\d+\)\s*$/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    + Math.min(t.plays || 0, 50) / 100 - (/\s(\(\d+\)|\d)\s*$/.test(t.title || '') ? 3 : 0);
+  // "Faint (1)", "Higher 2": copy suffixes. Only grouped when the artist and length match too, and you confirm.
+  const clean = (x) => String(x || '').toLowerCase().replace(/\s(\(\d+\)|\d)\s*$/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const tracks = Object.values(store.tracks).filter((t) => t.path && fs.existsSync(t.path));
   // union-find over "same file" and "same title + artist + length"
   const parent = new Map(tracks.map((t) => [t.id, t.id]));
