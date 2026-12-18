@@ -808,4 +808,5 @@ D = {
 ('D/main/sync.js','saveFile'): 'Writes an uploaded song into the Pulse folder and registers it (after receiveFile\'s checks).',
 ('I/Core/Library.swift','setRemoved'): 'Replaces the removal list (after a sync merged it).',
 ('I/Core/Library.swift','forgetRemoval'): 'Drops a key from the removal list (the song was received again on purpose).',
+('A/library/Removals.kt','clean'): 'Title or artist for comparing: lower case, no copy suffix, letters and digits only.',
 }

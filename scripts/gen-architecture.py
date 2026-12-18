@@ -26,7 +26,7 @@ KT = [re.compile(r'^\s*(?:(?:private|internal|override|suspend|operator|inline|p
       re.compile(r'^\s*(?:(?:private|internal|data|sealed|abstract|enum|public)\s+)*(?:class|object|interface)\s+([A-Za-z_][\w]*)')]
 SW = [re.compile(r'^\s*(?:@\w+\s+)*(?:(?:private|fileprivate|internal|public|static|override|mutating|nonisolated|@discardableResult|@MainActor)\s+)*func\s+([A-Za-z_][\w]*)\s*[(<]'),
       re.compile(r'^\s*(?:@\w+\s+)*(?:(?:private|fileprivate|internal|public|final)\s+)*(?:class|struct|enum|protocol|actor)\s+([A-Za-z_][\w]*)')]
-LOCAL = {'only', 'push', 'tryAll', 'score', 'worker', 'sleep', 'squash', 'sub', 'matches', 're', 'close', 'enc', 'str', 'pick', 'list', 'onReceive', 'set', 'componentDidCatch', 'render', 'root', 'join', 'clean', 'flip', 'has', 'canWrite', 'bySynced'}   # tiny local helpers, described by their callers
+LOCAL = {'only', 'push', 'tryAll', 'score', 'worker', 'sleep', 'squash', 'sub', 'matches', 're', 'close', 'enc', 'str', 'pick', 'list', 'onReceive', 'set', 'componentDidCatch', 'render', 'root', 'join', 'flip', 'has', 'canWrite', 'bySynced'}   # tiny local helpers, described by their callers
 SKIP_KT = {'has', 'stamp', 'read', 'onServiceRegistered', 'onRegistrationFailed', 'onServiceUnregistered', 'onUnregistrationFailed'}   # tiny overrides / local helpers
 SKIP_SW = {'Body', 'Res', 'Meta', 'CodingKeys', 'u32', 'u16', 'str', 'pick', 'stamp', 'makeUIView', 'updateUIView', 'Ok', 'head', 'has'}   # helpers nested in functions
 SKIP = {'if', 'for', 'while', 'switch', 'catch', 'constructor', 'return', 'function'}

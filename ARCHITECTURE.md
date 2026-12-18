@@ -495,8 +495,6 @@ Every function and class, by file. Click a name to jump to its line.
 | [`removeTracks`](desktop/src/main/main.js#L183) |  | Removes songs. Files in the Pulse folder go to the trash; imported files stay where they are but are remembered so a rescan doesn't bring them back. record: also remember the removal so other devices remove the song too and don't send it back (off when the removal itself came from another device). |
 | [`findDuplicates`](desktop/src/main/main.js#L206) |  | Groups of songs that are the same: identical files, or same title + artist + length (within 2 s). Best copy first. */ |
 | [`clean`](desktop/src/main/main.js#L211) |  | "Faint (1)", "Higher 2": copy suffixes. Only grouped when the artist and length match too, and you confirm. |
-| [`root`](desktop/src/main/main.js#L215) |  |  |
-| [`join`](desktop/src/main/main.js#L216) |  |  |
 | [`inMusicDir`](desktop/src/main/main.js#L234) |  | Is a path inside the Pulse music folder (i.e. a file Pulse may delete)? |
 | [`ipc`](desktop/src/main/main.js#L236) |  | Registers every IPC handler (library, playlists, downloads, lyrics, import, settings, sync, windows, player relay). |
 | [`h`](desktop/src/main/main.js#L237) |  | Shorthand for `ipcMain.handle` that drops the event argument. |
@@ -596,7 +594,7 @@ Every function and class, by file. Click a name to jump to its line.
 | [`manifest`](desktop/src/main/sync.js#L228) |  | Everything the phone needs to diff libraries. |
 | [`sendFile`](desktop/src/main/sync.js#L233) |  | Streams a song or its art to the phone. |
 | [`receiveFile`](desktop/src/main/sync.js#L242) |  | Streams an upload to a temp file, registers the track, then moves it into the music folder. |
-| [`saveFile`](desktop/src/main/sync.js#L251) |  |  |
+| [`saveFile`](desktop/src/main/sync.js#L251) |  | Writes an uploaded song into the Pulse folder and registers it (after receiveFile's checks). |
 | [`forgetRemoval`](desktop/src/main/sync.js#L271) |  | A phone sends cover art: for a song it just uploaded, or a cover it changed (X-Pulse-Art-At = when). */ |
 | [`receiveArt`](desktop/src/main/sync.js#L276) |  | Saves uploaded cover art for a known song. |
 | [`merge`](desktop/src/main/sync.js#L295) |  | The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */ |
@@ -619,7 +617,7 @@ Every function and class, by file. Click a name to jump to its line.
 | [`hasLyr`](desktop/src/main/syncCore.js#L33) |  | Has synced or plain lyrics? |
 | [`mergePlaylists`](desktop/src/main/syncCore.js#L45) |  | Playlists: {id, name, keys[], updatedAt, deletedAt}. Newest change wins; deletions are kept as tombstones. */ |
 | [`stamp`](desktop/src/main/syncCore.js#L46) |  | A playlist's last change: max(updatedAt, deletedAt). |
-| [`mergeRemoved`](desktop/src/main/syncCore.js#L60) |  |  |
+| [`mergeRemoved`](desktop/src/main/syncCore.js#L60) |  | Merges removal lists: newest removal per key, at most 5000, newest first. |
 | [`stillRemoved`](desktop/src/main/syncCore.js#L66) |  | A removal no longer counts once that song was added again later (downloaded or received after it). */ |
 
 #### [`main/updater.js`](desktop/src/main/updater.js)
@@ -803,7 +801,6 @@ Every function and class, by file. Click a name to jump to its line.
 | [`done`](desktop/src/renderer/ui.js#L584) |  | Closes the dialog and resolves its promise. |
 | [`key`](desktop/src/renderer/ui.js#L589) |  | Escape closes the dialog. |
 | [`f`](desktop/src/renderer/ui.js#L596) |  | Binds one form field of the edit dialog. |
-| [`flip`](desktop/src/renderer/ui.js#L612) |  |  |
 | [`Palette`](desktop/src/renderer/ui.js#L627) |  | ── Command palette (Ctrl+K) ────────────────────────────────── |
 | [`run`](desktop/src/renderer/ui.js#L655) |  | Runs the highlighted palette item and closes the palette. |
 | [`Toasts`](desktop/src/renderer/ui.js#L667) |  | Renders the toast stack. |
@@ -861,9 +858,9 @@ Every function and class, by file. Click a name to jump to its line.
 | [`setArt`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L57) |  | Sets a song's cover file and its artAt stamp. |
 | [`withoutArt`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L60) |  | Songs with no cover yet. |
 | [`setSyncKey`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L63) |  | Caches a track's sync key. |
-| [`setHash`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L66) |  |  |
-| [`byKey`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L69) |  |  |
-| [`deleteOthersWithUri`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L73) |  |  |
+| [`setHash`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L66) |  | Caches a song's content fingerprint and the file size it was worked out for. |
+| [`byKey`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L69) |  | A song with this id or sync key, if any (so a received song is never saved twice). |
+| [`deleteOthersWithUri`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L73) |  | Drops rows a scan added for a file sync was still saving. |
 | [`applySynced`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L76) |  | Writes merged likes/plays/lyrics from a sync. |
 | [`observePlaylists`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L80) |  | Live playlists (Flow). |
 | [`observePlaylist`](android/app/src/main/java/dev/pulse/player/data/TrackDao.kt#L83) |  | One playlist (Flow). |
@@ -1049,17 +1046,15 @@ Every function and class, by file. Click a name to jump to its line.
 | Name | | What it does |
 |---|---|---|
 | [`Removals`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L26) | class | Removing songs, so that they stay removed: - Pulse's own files (downloads, songs received by sync) are deleted. - Every removed file is remembered, so the scan when Pulse opens doesn't add it back (a file Pulse can't delete, e.g. one copied in from a computer, stays on the phone but out of the library). - The removal is remembered by song key and passed on in every sync, so your computers remove it too and don't send it back. Removing one of two copies of the same file removes nothing elsewhere. |
-| [`forget`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L36) |  |  |
+| [`forget`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L36) |  | Drops a key from the removal list (the song was received again on purpose). |
 | [`ignored`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L39) |  | ── files the scan leaves alone ── |
 | [`remove`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L52) |  | record = false when the removal came from another device (it's already on the list). */ |
 | [`duplicates`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L77) |  | Songs that are in the library more than once (see [group]); hashes are worked out (and cached) as needed. */ |
 | [`identity`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L87) |  | (sync key, content hash) of a song, worked out the same way sync does. */ |
 | [`DupGroup`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L94) | class | One song that's in the library several times; the copy to keep comes first. exact: they're all the same file. */ |
 | [`group`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L101) |  | Duplicates: the same file (same content hash), or the same title + artist + length within 2 s (copy suffixes like " (1)" or " 2" ignored, so "Higher 2" pairs with "Higher" only if artist and length match). The best copy (liked, lyrics, cover, plays, no " (1)") is first. |
-| [`clean`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L102) |  |  |
-| [`root`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L106) |  |  |
-| [`join`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L107) |  |  |
-| [`uriOf`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L123) |  |  |
+| [`clean`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L102) |  | Title or artist for comparing: lower case, no copy suffix, letters and digits only. |
+| [`uriOf`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L123) |  | What to open for a song: its content:// URI, or its legacy private file. |
 | [`contentHash`](android/app/src/main/java/dev/pulse/player/library/Removals.kt#L126) |  | The shared content fingerprint (see SyncRules.contentKey), or null if the file can't be read. */ |
 
 #### [`lyrics/Lookup.kt`](android/app/src/main/java/dev/pulse/player/lyrics/Lookup.kt)
@@ -1159,9 +1154,9 @@ Every function and class, by file. Click a name to jump to its line.
 | [`art`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L88) |  | Cover bytes + MIME (PNG sniffed from the header). |
 | [`tempFile`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L94) |  | Temp file in cache/sync. |
 | [`saveIncoming`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L97) |  | Publishes a received song to Music/Pulse and inserts it (origin SYNCED). |
-| [`removed`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L120) |  |  |
-| [`applyRemoved`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L125) |  |  |
-| [`adoptKey`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L136) |  |  |
+| [`removed`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L120) |  | The removal list, minus removals of songs this phone got again since. |
+| [`applyRemoved`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L125) |  | Takes the merged removal list and removes the songs it names (unless ours is newer). |
+| [`adoptKey`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L136) |  | Uses the other side's key for a song that is the same file. |
 | [`keyOf`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L142) |  | Sync key of a library song (after tracks() ran). */ |
 | [`attachArt`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L144) |  | Saves cover art uploaded by another phone onto the matching song. |
 | [`applyMeta`](android/app/src/main/java/dev/pulse/player/sync/AndroidSyncLocal.kt#L151) |  | Writes merged likes/lyrics. |
@@ -1331,7 +1326,7 @@ Every function and class, by file. Click a name to jump to its line.
 | [`verifyProof`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L28) |  | What only the real hub (which stores sha256(token)) can answer to a nonce. */ |
 | [`mergeMeta`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L35) |  | Newest wins per field group (same as the hub's mergeMeta); an unstamped "no lyrics" never beats real lyrics. */ |
 | [`mergePlaylists`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L46) |  | Newest change (edit or deletion) wins; deletions stay as tombstones. */ |
-| [`mergeRemoved`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L55) |  |  |
+| [`mergeRemoved`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L55) |  | Merges removal lists: newest removal per key, at most 5000, newest first. |
 | [`stillRemoved`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L61) |  | A removal stops counting once that song was added again after it. */ |
 | [`idForKey`](android/app/src/main/java/dev/pulse/player/sync/SyncRules.kt#L64) |  | Local id for a song received from the other device. */ |
 
@@ -1395,9 +1390,9 @@ Every function and class, by file. Click a name to jump to its line.
 | [`closeCover`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L102) |  | Closes the cover picker. |
 | [`applyCover`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L103) |  | Downloads the chosen online cover and saves it. |
 | [`pickCover`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L110) |  | Saves an image picked from the phone as the cover. |
-| [`findDuplicates`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L121) |  |  |
-| [`closeDuplicates`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L130) |  |  |
-| [`removeDuplicates`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L131) |  |  |
+| [`findDuplicates`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L121) |  | Looks for songs that are in the library twice and opens the duplicates dialog. |
+| [`closeDuplicates`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L130) |  | Closes the duplicates dialog. |
+| [`removeDuplicates`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L131) |  | Removes the ticked copies (a normal removal, so other devices follow). |
 | [`findMissingCovers`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L140) |  | Finds covers for every song without one, with progress in the header. |
 | [`searchOnline`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L189) |  | Runs a YouTube/SoundCloud search (cancels the previous one). |
 | [`setSearchQuery`](android/app/src/main/java/dev/pulse/player/ui/LibraryViewModel.kt#L211) |  | Updates the query text. |
@@ -1471,7 +1466,6 @@ Every function and class, by file. Click a name to jump to its line.
 | [`host`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L70) |  | Starts a PhoneHost on AndroidSyncLocal (selection mapped from track ids to sync keys) and announces it with NSD. |
 | [`stopHost`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L95) |  | Stops the server and the announcement. |
 | [`reset`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L96) |  | Back to the start. |
-| [`join`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L99) |  | Joins a session; returns an error message or null. */ |
 | [`onCleared`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L121) |  | Stops hosting and discovery when the screen goes away. |
 | [`localAddresses`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L123) |  | This phone's IPv4 addresses, shown for manual joining. |
 | [`ShareScreen`](android/app/src/main/java/dev/pulse/player/ui/ShareScreen.kt#L130) |  | Phone to phone: host (merge or send a selection) or join a nearby phone; keeps the screen on during a session. |
@@ -1548,7 +1542,6 @@ Every function and class, by file. Click a name to jump to its line.
 | Name | | What it does |
 |---|---|---|
 | [`Demo`](ios/Pulse/Core/Demo.swift#L5) | class | `-demo` launch argument: a throwaway library with three generated tones (UI tests, screenshots). |
-| [`root`](ios/Pulse/Core/Demo.swift#L8) |  | A fresh temporary folder for the demo library. |
 | [`seed`](ios/Pulse/Core/Demo.swift#L14) |  | Adds three generated songs (one liked, one with synced lyrics) and a playlist. |
 | [`cover`](ios/Pulse/Core/Demo.swift#L35) |  | A generated cover: gradient with rings. |
 | [`wav`](ios/Pulse/Core/Demo.swift#L52) |  | 16-bit mono PCM sine wave, gently faded. |
@@ -1584,8 +1577,8 @@ Every function and class, by file. Click a name to jump to its line.
 | [`toggleLike`](ios/Pulse/Core/Library.swift#L73) |  | Likes/unlikes and stamps `likedAt` so the newest choice wins in a sync. |
 | [`countPlay`](ios/Pulse/Core/Library.swift#L74) |  | Adds one play. |
 | [`remove`](ios/Pulse/Core/Library.swift#L79) |  | Deletes the song and its file (everything in Pulse's folder belongs to Pulse) and drops it from playlists. record: also remember the removal so other devices remove it and don't send it back (off when the removal came from another device). Removing one of two copies of the same file removes nothing elsewhere. |
-| [`setRemoved`](ios/Pulse/Core/Library.swift#L111) |  |  |
-| [`forgetRemoval`](ios/Pulse/Core/Library.swift#L112) |  |  |
+| [`setRemoved`](ios/Pulse/Core/Library.swift#L111) |  | Replaces the removal list (after a sync merged it). |
+| [`forgetRemoval`](ios/Pulse/Core/Library.swift#L112) |  | Drops a key from the removal list (the song was received again on purpose). |
 | [`contentHash`](ios/Pulse/Core/Library.swift#L115) |  | Content fingerprint of a song's file (worked out off the main thread, cached until the file's size changes). |
 | [`playlist`](ios/Pulse/Core/Library.swift#L127) |  | MARK: playlists |
 | [`tracks`](ios/Pulse/Core/Library.swift#L128) |  | The songs of a playlist, in order (missing ones skipped). |
@@ -1761,7 +1754,6 @@ Every function and class, by file. Click a name to jump to its line.
 | [`handle`](ios/Pulse/Sync/ShareManager.swift#L40) |  | Turns host events into screen state. |
 | [`stopHost`](ios/Pulse/Sync/ShareManager.swift#L61) |  | Stops the server and lets the screen sleep again. |
 | [`reset`](ios/Pulse/Sync/ShareManager.swift#L62) |  | Back to the start. |
-| [`join`](ios/Pulse/Sync/ShareManager.swift#L65) |  | Joins a session; throws with a message for the pairing step, then runs in the background. |
 
 #### [`Sync/SyncAPI.swift`](ios/Pulse/Sync/SyncAPI.swift)
 
@@ -1816,9 +1808,9 @@ Every function and class, by file. Click a name to jump to its line.
 | [`keyed`](ios/Pulse/Sync/SyncEngine.swift#L157) |  | All songs whose files exist, with their keys (duplicates of the same file dropped). |
 | [`track`](ios/Pulse/Sync/SyncEngine.swift#L164) |  | Finds a local song by sync key. |
 | [`tracks`](ios/Pulse/Sync/SyncEngine.swift#L166) |  | Songs with keys, sizes and meta in wire form (hashing is done once and cached). |
-| [`removed`](ios/Pulse/Sync/SyncEngine.swift#L178) |  |  |
-| [`applyRemoved`](ios/Pulse/Sync/SyncEngine.swift#L183) |  |  |
-| [`adoptKey`](ios/Pulse/Sync/SyncEngine.swift#L193) |  |  |
+| [`removed`](ios/Pulse/Sync/SyncEngine.swift#L178) |  | The removal list, minus removals of songs this phone got again since. |
+| [`applyRemoved`](ios/Pulse/Sync/SyncEngine.swift#L183) |  | Takes the merged removal list and removes the songs it names (unless ours is newer). |
+| [`adoptKey`](ios/Pulse/Sync/SyncEngine.swift#L193) |  | Uses the other side's key for a song that is the same file. |
 | [`playlists`](ios/Pulse/Sync/SyncEngine.swift#L196) |  | Playlists with song ids mapped to sync keys. |
 | [`audioFile`](ios/Pulse/Sync/SyncEngine.swift#L202) |  | Finds the song file by sync key. |
 | [`art`](ios/Pulse/Sync/SyncEngine.swift#L203) |  | Reads a song's art for upload. |
@@ -1875,7 +1867,7 @@ Every function and class, by file. Click a name to jump to its line.
 | [`verifyProof`](ios/Pulse/Sync/SyncRules.swift#L36) |  | What only the real hub (which stores sha256(token)) can answer to a nonce. |
 | [`idForKey`](ios/Pulse/Sync/SyncRules.swift#L42) |  | Local track id for a song received from the computer. |
 | [`mergeMeta`](ios/Pulse/Sync/SyncRules.swift#L45) |  | Newest wins per field group; an unstamped "no lyrics" never beats real lyrics. |
-| [`mergeRemoved`](ios/Pulse/Sync/SyncRules.swift#L57) |  |  |
+| [`mergeRemoved`](ios/Pulse/Sync/SyncRules.swift#L57) |  | Merges removal lists: newest removal per key, at most 5000, newest first. |
 | [`stillRemoved`](ios/Pulse/Sync/SyncRules.swift#L65) |  | A removal stops counting once that song was added again after it. |
 | [`mergePlaylists`](ios/Pulse/Sync/SyncRules.swift#L71) |  | Newest change (edit or deletion) wins; deletions stay as tombstones. |
 | [`WireTrack`](ios/Pulse/Sync/SyncRules.swift#L81) | class | A song as listed in the hub's manifest (same JSON fields as desktop and Android). |
@@ -1978,7 +1970,6 @@ Every function and class, by file. Click a name to jump to its line.
 | [`SelectionPicker`](ios/Pulse/Views/ShareView.swift#L115) | class | Choose songs and playlists to send. |
 | [`row`](ios/Pulse/Views/ShareView.swift#L155) |  | A checkbox row in the picker. |
 | [`JoinSheet`](ios/Pulse/Views/ShareView.swift#L165) | class | Type the code shown on the hosting phone (and its address when it wasn't found automatically). |
-| [`join`](ios/Pulse/Views/ShareView.swift#L199) |  | Parses the address if typed, then joins with the code. |
 
 #### [`Views/Theme.swift`](ios/Pulse/Views/Theme.swift)
 
@@ -1991,4 +1982,4 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Toast`](ios/Pulse/Views/Theme.swift#L49) | class | The capsule message shown at the top. |
 | [`EmptyState`](ios/Pulse/Views/Theme.swift#L59) | class | Icon + title + message for empty lists. |
 
-<sub>1134 functions and classes indexed.</sub>
+<sub>1125 functions and classes indexed.</sub>
