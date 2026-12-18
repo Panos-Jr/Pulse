@@ -809,4 +809,12 @@ D = {
 ('I/Core/Library.swift','setRemoved'): 'Replaces the removal list (after a sync merged it).',
 ('I/Core/Library.swift','forgetRemoval'): 'Drops a key from the removal list (the song was received again on purpose).',
 ('A/library/Removals.kt','clean'): 'Title or artist for comparing: lower case, no copy suffix, letters and digits only.',
+('D/renderer/mini.js','showVol'): 'Shows a volume on the mini player\'s slider and mute icon.',
+('A/data/TrackDao.kt','touchAdded'): 'Marks songs as added now ("keep" for songs removed elsewhere, so the next sync sends them back).',
+('A/sync/SyncPrefs.kt','toJson'): 'A held removal as JSON.',
+('A/sync/SyncPrefs.kt','from'): 'A held removal from JSON.',
+('A/ui/LibraryViewModel.kt','lrcAsked'): 'Remembers that the one-time .lrc folder question was answered.',
+('A/ui/LibraryViewModel.kt','refreshHeld'): 'Reloads the songs a computer removed that wait for remove or keep.',
+('A/ui/SyncScreen.kt','setAutoData'): 'Turns automatic syncs on mobile data on or off.',
+('I/Sync/SyncManager.swift','setSyncOnMobileData'): 'Turns automatic syncs on mobile data on or off.',
 }

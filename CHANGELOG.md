@@ -2,6 +2,17 @@
 
 Each section is shown in the apps' update prompt and on the release page.
 
+## 1.3.2
+
+- Phone: when a computer removed songs that are still on your phone, Pulse asks first: **Remove here too**, or **Keep & send back** (they go back to the computer). Nothing is removed from the phone until you choose. Songs you remove on the phone still go through without asking.
+- Phone: new **Sync on mobile data** setting. It's off by default, so automatic syncs wait for Wi-Fi. Sync now always works on any connection.
+- iPhone: your paired computers are kept even if you delete and reinstall the app.
+- Desktop: pairing a phone again (for example after reinstalling Pulse on it) replaces its old entry instead of adding a second one.
+- Android: Pulse asks once for the Music/Pulse folder, so lyrics are kept as .lrc files next to your songs by default.
+- Desktop: the mini player has a volume control (slider, mute, or scroll).
+- Desktop: "Finding lyrics 0 / 1" no longer sticks in the title bar, and lyric and artwork searches no longer get blocked after it.
+- Desktop: the volume slider (and every other setting) updates straight away again.
+
 ## 1.3.1
 
 - Songs you remove stay removed. The removal is passed on in every sync, so your computers and phones remove the song too instead of sending it back. A song you download again later comes back as normal.
