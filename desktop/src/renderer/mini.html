@@ -18,11 +18,15 @@
   .corner { position: absolute; top: 0; right: 0; z-index: 2; -webkit-app-region: no-drag; display: flex; padding: 6px; }
   .corner .iconbtn { width: 34px; height: 34px; border-radius: 10px; background: #ffffff10; }
   .corner .iconbtn:hover { background: #ffffff24; }
-  .wrap { padding-right: 34px; }
+  .t, .a { padding-right: 40px; }   /* room for the corner button; the controls below can use the full width */
   .art { -webkit-app-region: no-drag; cursor: pointer; }
-  .volbox { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+  /* buttons keep their size (the play button stays round); when space runs out the volume slider gives way first */
+  .controls > button, .volbox .iconbtn { flex: none; }
+  .controls { gap: 2px; }
+  .controls .iconbtn { width: 30px; height: 30px; }
+  .volbox { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: 0 1 98px; min-width: 32px; }
   .volbox .iconbtn { width: 28px; height: 28px; }
-  .volbox input { width: 64px; }
+  .volbox input { flex: 1 1 64px; width: 64px; min-width: 0; }
 </style></head>
 <body>
   <div class="bgart" id="bg"></div>

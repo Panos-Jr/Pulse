@@ -2,6 +2,10 @@
 
 Each section is shown in the apps' update prompt and on the release page.
 
+## 1.3.3
+
+- Desktop: the mini player's play button is round again. With the new volume control the buttons were being squeezed; now they keep their size and the controls use the full width. (Nothing changed in the phone apps: they share the version number.)
+
 ## 1.3.2
 
 - Phone: when a computer removed songs that are still on your phone, Pulse asks first: **Remove here too**, or **Keep & send back** (they go back to the computer). Nothing is removed from the phone until you choose. Songs you remove on the phone still go through without asking.
