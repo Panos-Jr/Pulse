@@ -84,9 +84,11 @@ class Downloader extends EventEmitter {
     } else j.source = { type: 'direct' };
 
     j.archive = path.join(this.tmp, `${j.id}.archive`);
+    if (j.source.type === 'match') { j.total = 1; j.item = 1; }   // one song, whatever the search returns
+    const enough = () => j.saved + j.already >= j.total;
     let a = await this.attempt(j, false);
     if (j.canceled) return;
-    if (j.saved + j.already < j.total && P.isYoutubeBlock(a.error)) {
+    if (!enough() && P.isYoutubeBlock(a.error)) {
       j.status = 'Updating engine & retrying'; j.progress = -1; this.changed();
       await this.engine.update({ force: true, channel: 'nightly' });
       a = await this.attempt(j, true);
@@ -135,7 +137,8 @@ class Downloader extends EventEmitter {
         if (line.startsWith(P.MARK)) { pending.push(this.save(j, line)); return; }
         if (line.startsWith(P.NOW)) { j.current = line.slice(P.NOW.length).trim(); return; }
         const it = P.parseItem(line);
-        if (it) { [j.item, j.total] = [it[0], Math.max(j.total, it[1])]; return; }
+        // a Spotify match searches the top results ("item 1 of 6") for one song: that's not a playlist
+        if (it) { if (j.source.type !== 'match') [j.item, j.total] = [it[0], Math.max(j.total, it[1])]; return; }
         const pct = P.parsePercent(line);
         if (pct != null) {
           j.progress = j.total > 1 ? ((j.item - 1) + pct / 100) / j.total * 100 : pct;
@@ -188,7 +191,7 @@ class Downloader extends EventEmitter {
   }
 
   addToJobPlaylist(j, d, id) {
-    if (!d.playlist || j.total < 2) return;
+    if (!d.playlist || j.total < 2 || j.source?.type === 'match') return;
     if (!j.playlistId) {
       const same = this.store.data.playlists.find((p) => p.sourceUrl === j.url);
       j.playlistId = (same || this.store.createPlaylist(d.playlist, [], { sourceUrl: j.url })).id;

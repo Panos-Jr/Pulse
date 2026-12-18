@@ -185,7 +185,8 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                     when {
                         line.startsWith(OutputParser.MARK) -> lines.trySend(line)
                         line.startsWith(OutputParser.NOW) -> current = line.removePrefix(OutputParser.NOW).trim()
-                        else -> OutputParser.parseItem(line)?.let { (i, n) ->
+                        // a Spotify match searches the top results ("item 1 of 6") for one song: that's not a playlist
+                        else -> if (source !is LinkResolver.Source.Matched) OutputParser.parseItem(line)?.let { (i, n) ->
                             item = i; total = n; playlistSize = maxOf(playlistSize, n)
                         }
                     }

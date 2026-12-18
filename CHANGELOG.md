@@ -2,6 +2,10 @@
 
 Each section is shown in the apps' update prompt and on the release page.
 
+## 1.3.4
+
+- Spotify links download one song again. To find the song on YouTube, Pulse checks the top 6 search results for one with the right length. That search was counted as a 6-song playlist: it showed "1 of 6", created a playlist, and if any error came up, it retried and saved a second, different match. Desktop and Android.
+
 ## 1.3.3
 
 - Desktop: the mini player's play button is round again. With the new volume control the buttons were being squeezed; now they keep their size and the controls use the full width. (Nothing changed in the phone apps: they share the version number.)
