@@ -1,5 +1,5 @@
 import { html, render, Component } from '../../node_modules/htm/preact/standalone.module.js';
-import { A, bump, call, saveSettings, api, player, useApp, setLibrary, go, closeAll, toast, addDownload, newPlaylist, removeTracks, viewTracks, playIds } from './core.js';
+import { A, bump, call, saveSettings, askHeld, api, player, useApp, setLibrary, go, closeAll, toast, addDownload, newPlaylist, removeTracks, viewTracks, playIds } from './core.js';
 import {
   TitleBar, Sidebar, ListView, SearchView, DownloadsView, InsightsView, SettingsView, PlayerBar, EqPopover, NowPlaying,
   QueuePanel, ContextMenu, Dialog, Palette, Toasts, UpdateCard,
@@ -46,6 +46,7 @@ function App() {
   A.info = await call('app:info');
   A.overlayVisible = (await call('overlay:state')).visible;
   A.sync = await call('sync:status');
+  A.peers = await call('peers:status');
   A.update = await call('update:state');
   render(html`<${App} />`, document.getElementById('app'));
 })();
@@ -64,6 +65,8 @@ api.on('art:job', (j) => {
 });
 api.on('toast', (t) => toast(t.text, t.kind));
 api.on('sync:status', (s) => { A.sync = s; bump(); });
+api.on('peers', (s) => { A.peers = s; bump(); });
+api.on('peers:held', (h) => askHeld(h));
 api.on('update', (u) => { A.update = u; bump(); });
 api.on('overlay:visible', (v) => { A.overlayVisible = v; bump(); });
 api.on('player:command', (c) => {

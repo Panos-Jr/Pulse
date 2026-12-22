@@ -328,7 +328,7 @@ export function SettingsView() {
     ${s.watchFolders?.length > 0 && html`<${Row} title="Watched folders" sub="Rescanned for new music"><div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">${s.watchFolders.map((f) => html`<div style="display:flex;gap:6px;align-items:center"><span class="dim ellipsis" style="max-width:360px;font-size:12px">${f}</span><button class="iconbtn" title="Stop watching" onClick=${() => call('import:forgetFolder', f)}><${Icon} n="close" size="16" /></button></div>`)}</div></${Row}>`}
     <${Row} title="Rescan" sub="Find new files and drop songs whose files were deleted"><button class="btn" onClick=${async () => { const r = await call('import:rescan'); toast(`${r.added ? `Added ${r.added}` : 'No new songs'}${r.removed ? `, removed ${r.removed} missing` : ''}`); }}><${Icon} n="refresh" size="18" />Rescan now</button></${Row}>
     <${Row} title="Duplicates" sub="Songs that are in your library twice (also copies made by earlier versions of sync)"><button class="btn" onClick=${() => findDuplicates()}><${Icon} n="copy" size="18" />Find duplicates</button></${Row}>
-    <h3 style="margin-top:28px">Phone sync</h3>
+    <h3 style="margin-top:28px">Sync</h3>
     <${SyncSection} />
     <h3 style="margin-top:28px">Lyrics</h3>
     <${Row} title="Find lyrics automatically" sub="For new downloads and imports (from LRCLIB, stored offline)"><${Toggle} k="autoLyrics" /></${Row}>
@@ -394,19 +394,46 @@ function SyncSection() {
   const left = s.pairing ? Math.max(0, Math.round((s.pairing.expires - Date.now()) / 1000)) : 0;
   const ago = (t) => { if (!t) return 'never synced'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'synced just now' : m < 60 ? `synced ${m} min ago` : m < 1440 ? `synced ${Math.round(m / 60)} h ago` : `synced ${new Date(t).toLocaleDateString()}`; };
   return html`
-    <div class="setrow"><div class="grow"><div style="font-weight:600">Sync with Pulse on your phone</div>
-      <div class="sub">Songs, lyrics, liked songs and playlists, both ways, over your Wi-Fi. Nothing goes through the internet.</div></div>
+    <div class="setrow"><div class="grow"><div style="font-weight:600">Let your phones and computers sync with this one</div>
+      <div class="sub">Songs, lyrics, liked songs and playlists, both ways, over your Wi-Fi (or Tailscale / ZeroTier). Nothing goes through a cloud.</div></div>
       <button class=${`switch ${s.running ? 'on' : ''}`} onClick=${() => call('sync:enable', !s.running)} /></div>
     ${s.running && html`<div class="setrow"><div class="grow"><div style="font-weight:600">${s.name}</div>
         <div class="sub">Ready on ${(s.reachable || []).length ? s.reachable.map((a) => `${a.host}:${a.port}${a.kind === 'tailscale' ? ' (Tailscale, works away from home)' : ''}`).join(' · ') : `port ${s.port} (no network found)`}</div>
         <div class="sub">Paired phones learn these at each sync and switch between them on their own. To add one by hand: Computer → Addresses on the phone. No new code needed.</div></div>
-      <button class="btn primary" onClick=${() => call('sync:pair')}>${s.pairing ? 'New code' : 'Pair a phone'}</button></div>`}
+      <button class="btn primary" onClick=${() => call('sync:pair')}>${s.pairing ? 'New code' : 'Pair a phone or computer'}</button></div>`}
     ${s.pairing && left > 0 && html`<div class="card" style="display:flex;align-items:center;gap:24px;margin:10px 0">
       <div style="font:800 44px/1 ui-monospace,monospace;letter-spacing:10px;color:var(--accent);white-space:nowrap;flex:none">${s.pairing.code.slice(0, 3)} ${s.pairing.code.slice(3)}</div>
-      <div class="dim">On your phone: Pulse → ⋮ → <b style="color:var(--text)">Sync with computer</b>, pick this computer and enter this code.<br/>Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}.</div></div>`}
+      <div class="dim">On your phone: Pulse → ⋮ → <b style="color:var(--text)">Sync with computer</b>, pick this computer and enter this code.<br/>On another computer: Settings → <b style="color:var(--text)">Connect to a computer</b>.<br/>Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}.</div></div>`}
     ${s.devices.map((d) => html`<div class="setrow" key=${d.id}><${Icon} n="sync" /><div class="grow"><div style="font-weight:600">${d.name}</div><div class="sub">${ago(d.lastSync)}</div></div>
       <button class="btn ghost" onClick=${async () => { if (await ask({ type: 'confirm', title: `Forget ${d.name}?`, text: 'It will need the pairing code again to sync.', ok: 'Forget', danger: true })) call('sync:forget', d.id); }}>Forget</button></div>`)}
-    ${s.running && process_platform === 'win32' && html`<p class="dim" style="font-size:12px;margin:8px 0 0">If Windows asks, allow Pulse on private networks so your phone can reach it.</p>`}`;
+    ${s.running && process_platform === 'win32' && html`<p class="dim" style="font-size:12px;margin:8px 0 0">If Windows asks, allow Pulse on private networks so your phone can reach it.</p>`}
+    <${PeersSection} />`;
+}
+
+/** Other computers: this computer joins theirs like a phone (their code, then sync at start, every 30 min and on demand). */
+function PeersSection() {
+  const s = A.peers || { peers: [], held: [] };
+  const ago = (t) => { if (!t) return 'never synced'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'synced just now' : m < 60 ? `synced ${m} min ago` : m < 1440 ? `synced ${Math.round(m / 60)} h ago` : `synced ${new Date(t).toLocaleDateString()}`; };
+  const connect = async () => {
+    const r = await ask({ type: 'peerPair', found: null });
+    if (!r) return;
+    const res = await call('peers:pair', r);
+    if (res?.error) toast(res.error, 'error'); else toast(`Paired with ${res.name} · syncing`);
+  };
+  return html`
+    <div class="setrow" style="margin-top:14px"><div class="grow"><div style="font-weight:600">Sync with your other computers</div>
+      <div class="sub">This computer joins another Pulse computer like a phone does: songs, likes, lyrics, playlists and covers, both ways. Away from home it works through Tailscale or ZeroTier.</div></div>
+      <button class="btn" onClick=${connect}><${Icon} n="desktop" size="18" />Connect to a computer</button></div>
+    ${s.peers.map((p) => {
+      const busy = s.busy?.id === p.id;
+      return html`<div class="setrow" key=${p.id}><${Icon} n="desktop" /><div class="grow"><div style="font-weight:600">${p.name}</div>
+        <div class="sub">${busy ? `${s.busy.phase}${s.busy.total ? ` · ${s.busy.done} of ${s.busy.total}` : ''}` : `${ago(p.lastSync)}${p.lastResult ? ` · ${p.lastResult}` : ''}`}</div>
+        <div class="sub">${p.host}:${p.port}</div></div>
+        <button class="btn" disabled=${!!s.busy} onClick=${() => call('peers:sync', p.id)}>${busy ? 'Syncing…' : 'Sync now'}</button>
+        <button class="btn ghost" onClick=${async () => { if (await ask({ type: 'confirm', title: `Stop syncing with ${p.name}?`, text: 'Nothing is deleted. To sync again, pair with its code.', ok: 'Forget', danger: true })) call('peers:forget', p.id); }}>Forget</button></div>`;
+    })}
+    ${s.peers.length > 0 && html`<div class="setrow"><div class="grow"><div style="font-weight:600">Sync automatically</div><div class="sub">When Pulse starts and every 30 minutes</div></div>
+      <button class=${`switch ${s.auto ? 'on' : ''}`} onClick=${() => call('peers:auto', !s.auto)} /></div>`}`;
 }
 const process_platform = api.platform;
 
@@ -609,6 +636,28 @@ export function Dialog() {
             <img src=${r.thumb || r.url} loading="lazy" /><span class="ellipsis">${r.album || r.title}</span><span class="dim ellipsis">${r.artist} · ${r.source}</span></button>`)}</div>`}
       <div class="actions"><button class="btn ghost" style="margin-right:auto" onClick=${() => done('file')}><${Icon} n="folder" size="18" />Choose an image file…</button><button class="btn ghost" onClick=${() => done(null)}>Cancel</button></div>`;
   }
+  else if (d.type === 'held') {
+    body = html`<h3>${d.title}</h3><p class="dim" style="margin-top:-6px">Remove them from this computer too? If you keep them, they go back to the other computer.</p>
+      <div class="dupes" style="max-height:34vh">${d.songs.map((t) => html`<div class="duprow" style="cursor:default"><div style="flex:1;min-width:0"><div class="ellipsis">${t.title}</div><div class="dim ellipsis" style="font-size:12px">${t.artist}</div></div></div>`)}</div>
+      <div class="actions"><button class="btn ghost" onClick=${() => done(null)}>Later</button><button class="btn" onClick=${() => done('keep')}>Keep & send back</button>
+        <button ref=${ref} class="btn danger" onClick=${() => done('remove')}>Remove here too</button></div>`;
+  }
+  else if (d.type === 'peerPair') {
+    if (d.found === null) { d.found = []; call('peers:discover').then((f) => { d.found = f; d.looked = true; bump(); }); }
+    const f = form || { host: '', port: '47800', code: '' };
+    const set = (k) => (e) => setForm({ ...f, [k]: e.target.value });
+    const ready = f.host && f.port && f.code.replace(/\D/g, '').length === 6;
+    body = html`<h3>Connect to a computer</h3>
+      <p class="dim" style="margin-top:-6px">On the other computer: Settings → Sync → <b>Pair a phone or computer</b>. Pick it below (or type its address) and enter the code it shows.</p>
+      <div class="dupes" style="max-height:26vh">${d.found.map((c) => html`<div class=${`duprow ${f.host === c.host && +f.port === c.port ? 'on' : ''}`} onClick=${() => setForm({ ...f, host: c.host, port: String(c.port) })}>
+          <${Icon} n="sync" size="18" /><div style="flex:1;min-width:0"><div class="ellipsis">${c.name}</div><div class="dim" style="font-size:12px">${c.host}:${c.port}</div></div>
+          ${f.host === c.host && +f.port === c.port && html`<span class="accent" style="font-size:12px">Selected</span>`}</div>`)}
+        ${!d.looked ? html`<div class="dim" style="padding:6px">Looking for computers…</div>` : !d.found.length ? html`<div class="dim" style="padding:6px">None found on this network. Type the address instead (a Tailscale or ZeroTier address works too).</div>` : null}</div>
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:12px"><div><label>Address</label><input value=${f.host} onInput=${set('host')} placeholder="192.168.1.20" /></div>
+        <div><label>Port</label><input value=${f.port} onInput=${set('port')} /></div></div>
+      <label>Code</label><input ref=${ref} value=${f.code} onInput=${set('code')} placeholder="123 456" onKeyDown=${(e) => e.key === 'Enter' && ready && done({ host: f.host.trim(), port: +f.port, code: f.code })} />
+      <div class="actions"><button class="btn ghost" onClick=${() => done(null)}>Cancel</button><button class="btn primary" disabled=${!ready} onClick=${() => done({ host: f.host.trim(), port: +f.port, code: f.code })}>Connect</button></div>`;
+  }
   else if (d.type === 'duplicates') {
     const flip = (id) => { if (d.remove.has(id)) d.remove.delete(id); else d.remove.add(id); bump(); };
     const n = d.remove.size;
@@ -621,7 +670,7 @@ export function Dialog() {
       <div class="actions"><button class="btn ghost" onClick=${() => done(null)}>Cancel</button><button class="btn danger" disabled=${!n} onClick=${() => done([...d.remove])}>Remove ${n} song${n === 1 ? '' : 's'}</button></div>`;
   }
   return html`<div class="scrim" onMouseDown=${(e) => e.target === e.currentTarget && done(d.type === 'confirm' ? false : null)} onKeyDown=${key}>
-    <div class=${`dialog ${d.type === 'edit' || d.type === 'artwork' || d.type === 'duplicates' ? 'wide' : ''}`}>${body}</div></div>`;
+    <div class=${`dialog ${['edit', 'artwork', 'duplicates', 'peerPair', 'held'].includes(d.type) ? 'wide' : ''}`}>${body}</div></div>`;
 }
 
 // ── Command palette (Ctrl+K) ──────────────────────────────────

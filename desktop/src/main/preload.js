@@ -6,7 +6,7 @@ const CHANNELS = [
   'state:get', 'app:info', 'track:lyrics', 'track:update', 'track:played', 'track:reveal', 'tracks:remove',
   'playlist:create', 'playlist:update', 'playlist:delete', 'playlist:add',
   'dl:add', 'dl:list', 'dl:cancel', 'dl:retry', 'dl:clear', 'search',
-  'lyrics:fetch', 'lyrics:fetchAll', 'lyrics:job', 'tracks:duplicates', 'art:search', 'art:apply', 'art:file', 'art:findMissing',
+  'lyrics:fetch', 'lyrics:fetchAll', 'lyrics:job', 'tracks:duplicates', 'peers:status', 'peers:discover', 'peers:pair', 'peers:sync', 'peers:forget', 'peers:removeHeld', 'peers:keepHeld', 'peers:auto', 'art:search', 'art:apply', 'art:file', 'art:findMissing',
   'update:check', 'update:install', 'update:state', 'update:open',
   'import:files', 'import:folder', 'import:paths', 'import:rescan', 'import:forgetFolder',
   'settings:set', 'settings:chooseMusicDir', 'engine:update', 'open:musicDir', 'open:dataDir', 'open:url',

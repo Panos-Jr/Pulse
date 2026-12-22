@@ -2,6 +2,18 @@
 
 Each section is shown in the apps' update prompt and on the release page.
 
+## 1.4.0
+
+- New: **computer to computer sync.** On one computer, go to Settings → Sync → **Pair a phone or computer**. On the other, go to Settings → **Connect to a computer**, pick it (or type its address; a Tailscale or ZeroTier address works too) and enter the code. Songs, likes, lyrics, playlists, covers and removals sync both ways, with the same rules as phones. It syncs when Pulse starts, every 30 minutes, and on Sync now. Removals made on the other computer ask first: **Remove here too** or **Keep & send back**.
+- **Much faster sync**, measured on a simulated 60 ms, 50 Mbit/s link (like Wi-Fi between rooms, or ZeroTier):
+  - Songs move 4 at a time over connections that stay open, instead of one at a time with a new connection each.
+  - Computer → phone, 42 songs: 14.5 s → 10.3 s, which is basically the link's limit. Phone ↔ phone merge: 17.0 s → 10.7 s.
+  - First sync of 3000 songs: 229 s → 49 s.
+  - A sync where nothing changed, with 3000 songs: 4.1 s and 20.5 MB → 0.4 s and 0.2 MB. Song lists are now compressed, and lyrics only travel when the other side lacks them.
+  - The computer no longer rechecks every file for every song it sends.
+  - Android reads all file sizes in one query and skips database writes for songs that didn't change.
+  - A phone hosting a phone-to-phone session keeps connections open and serves several songs at once.
+
 ## 1.3.4
 
 - Spotify links download one song again. To find the song on YouTube, Pulse checks the top 6 search results for one with the right length. That search was counted as a 6-song playlist: it showed "1 of 6", created a playlist, and if any error came up, it retried and saved a second, different match. Desktop and Android.

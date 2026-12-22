@@ -220,6 +220,15 @@ class SyncServer extends EventEmitter {
     Object.assign(this, { _index: m, _hashes: h, _indexVer: this.store.shape, _indexAt: Date.now() });
     return m;
   }
+  /** Whether the cached index is current (nothing added, removed or moved since it was built). */
+  indexFresh() { return !!this._index && this._indexVer === this.store.shape; }
+  /** A song just added by sync: into the cached index, instead of rebuilding it (which checks every file) per song. */
+  indexAdd(key, t) {
+    if (!this._index || !t) return;
+    this._index.set(key, t);
+    const h = this.hashOf(t); if (h && !this._hashes.has(h)) this._hashes.set(h, t);
+    this._indexVer = this.store.shape;
+  }
   /** The song a key (or, failing that, a content hash) refers to. */
   find(map, key, hash) { return map.get(key) || (hash && this.hashes?.get(hash)) || null; }
   wireTrack(key, t, lite = false) {
@@ -283,11 +292,7 @@ class SyncServer extends EventEmitter {
       durationMs: +meta.durationMs || 0, addedAt: Date.now(), lyricsState: 0,
     });
     try { await fsp.rename(tmp, dest); } catch { await fsp.copyFile(tmp, dest); await fsp.rm(tmp, { force: true }); }
-    if (fresh) {
-      const t = this.store.track(id); this._index.set(key, t);
-      const h = this.hashOf(t); if (h && !this._hashes.has(h)) this._hashes.set(h, t);
-      this._indexVer = this.store.shape;
-    }
+    if (fresh) this.indexAdd(key, this.store.track(id));
     this.forgetRemoval(key);   // sent again on purpose (re-added after it was removed)
     this.emit('received', id);
     return this.send(res, 200, { ok: true });

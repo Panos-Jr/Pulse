@@ -244,6 +244,15 @@ export async function changeArt(id) {
     else { await call('art:apply', id, choice.url); toast('Cover art updated'); }
   } catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 'error'); }
 }
+/** Another computer removed songs this one still has: remove them here too, or keep them (they go back to it). */
+export async function askHeld(h) {
+  if (A.dialog) return;   // asked again after the next sync
+  const n = h.songs.length;
+  const choice = await ask({ type: 'held', title: `${n} song${n === 1 ? ' was' : 's were'} removed on ${h.from}`, songs: h.songs });
+  if (choice === 'remove') { await call('peers:removeHeld', h.peerId); toast(`Removed ${n} song${n === 1 ? '' : 's'}`); }
+  else if (choice === 'keep') { toast(`Keeping ${n} song${n === 1 ? '' : 's'} · sending ${n === 1 ? 'it' : 'them'} back`); await call('peers:keepHeld', h.peerId); }
+}
+
 /** Duplicate songs: same file twice, or same title, artist and length. The best copy of each is kept. */
 export async function findDuplicates() {
   const groups = await call('tracks:duplicates');

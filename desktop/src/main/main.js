@@ -9,6 +9,7 @@ const { Readable } = require('node:stream');
 const P = require('./parse');
 const { Store, norm } = require('./store');
 const S = require('./syncCore');
+const { Peers } = require('./peers');
 const { Engine } = require('./engine');
 const { Lyrics } = require('./lyrics');
 const { Artwork } = require('./artwork');
@@ -28,7 +29,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 const MAC = process.platform === 'darwin';
 const R = (...p) => path.join(__dirname, '..', ...p);
 const ICON = path.join(__dirname, '..', '..', 'build', 'icon.png');
-let store, engine, lyrics, artwork, importer, downloader, sync, updater;
+let store, engine, lyrics, artwork, importer, downloader, sync, updater, peers;
 let main = null; let mini = null; let overlay = null; let tray = null;
 let quitting = false;
 let player = { title: '', artist: '', playing: false, line: '', next: '' };
@@ -327,6 +328,16 @@ function ipc() {
   h('sync:pair', async () => { if (!sync.server) { store.setSettings({ syncEnabled: true }); await sync.start(); } sync.startPairing(); return sync.status(); });
   h('sync:forget', (id) => { sync.forget(id); return sync.status(); });
 
+  // other computers (this computer joins theirs like a phone)
+  h('peers:status', () => peers.status());
+  h('peers:discover', () => peers.discover());
+  h('peers:pair', async (a) => { try { return await peers.pair(a); } catch (e) { return { error: e.message } } });
+  h('peers:sync', (id) => (id ? peers.sync(id) : peers.syncAll()));
+  h('peers:forget', (id) => peers.forget(id));
+  h('peers:removeHeld', (id) => peers.removeHeld(id));
+  h('peers:keepHeld', (id) => peers.keepHeld(id));
+  h('peers:auto', (on) => peers.setAuto(on));
+
   // windows
   h('win:minimize', () => BrowserWindow.getFocusedWindow()?.minimize());
   h('win:maximize', () => { if (main) main.isMaximized() ? main.unmaximize() : main.maximize(); });
@@ -377,6 +388,17 @@ app.whenReady().then(() => {
   sync.on('synced', (r) => send('toast', { text: `Synced with ${r.device}`, kind: 'ok' }));
   sync.on('received', (id) => { if (store.settings.autoLyrics && store.track(id)?.lyricsState === 0) setTimeout(() => lyrics.fetchMany({ ids: [id] }).catch(() => {}), 4000); });
   if (store.settings.syncEnabled) sync.start().catch(() => {});
+  // tokens of other computers: encrypted with the OS keychain where Electron can (safeStorage)
+  const { safeStorage } = require('electron');
+  const canCrypt = () => { try { return safeStorage.isEncryptionAvailable(); } catch { return false; } };
+  const crypt = {
+    encrypt: (t) => (canCrypt() ? `enc:${safeStorage.encryptString(t).toString('base64')}` : t),
+    decrypt: (t) => (t.startsWith('enc:') ? safeStorage.decryptString(Buffer.from(t.slice(4), 'base64')) : t),
+  };
+  peers = new Peers({ store, hub: sync, crypt, removeTracks });
+  peers.on('status', (s) => send('peers', s));
+  peers.on('held', (h) => send('peers:held', h));
+  if (!process.env.PULSE_USER_DATA) peers.schedule();   // not in tests
 
   protocol.handle('pulse', handleProtocol);
   store.on('change', pushState);
