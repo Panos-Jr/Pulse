@@ -121,6 +121,7 @@ class SyncBench {
             val src = File(tmp, "src").apply { mkdirs() }
             repeat(20) { phone.add(File(src, "up$it.m4a").apply { writeBytes(Random.nextBytes(kb * 1024)) }, "Up $it", "Phone Artist") }
             timed { SyncEngine(api, phone).run() }.let { (r2, t) -> report("phone → computer, ${r2.sent} new songs", net, t) }
+            check(api.manifest().tracks.size == 62) { "the computer doesn't list every song it received" }
             timed { SyncEngine(api, phone).run() }.let { (_, t) -> report("nothing changed (62 songs)", net, t) }
             net.close()
         } finally { hub.destroy() }
