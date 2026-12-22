@@ -220,11 +220,14 @@ class SyncServer extends EventEmitter {
     Object.assign(this, { _index: m, _hashes: h, _indexVer: this.store.shape, _indexAt: Date.now() });
     return m;
   }
-  /** Whether the cached index is current (nothing added, removed or moved since it was built). */
-  indexFresh() { return !!this._index && this._indexVer === this.store.shape; }
-  /** A song just added by sync: into the cached index, instead of rebuilding it (which checks every file) per song. */
-  indexAdd(key, t) {
+  /**
+   * A song just added by sync (its upsert was the one change after `before`): into the cached index, instead of
+   * rebuilding it (which checks every file) per song. If anything else changed meanwhile (songs arriving in parallel),
+   * the index is dropped and rebuilt next time; marking it current would hide those songs.
+   */
+  indexAdd(key, t, before) {
     if (!this._index || !t) return;
+    if (this._indexVer !== before || this.store.shape !== before + 1) { this._index = null; return; }
     this._index.set(key, t);
     const h = this.hashOf(t); if (h && !this._hashes.has(h)) this._hashes.set(h, t);
     this._indexVer = this.store.shape;
@@ -286,13 +289,13 @@ class SyncServer extends EventEmitter {
     const dir = this.store.settings.musicDir; await fsp.mkdir(dir, { recursive: true });
     const dest = unique(path.join(dir, P.fileName(artist, title, ext)));
     const id = S.idForKey(key);
-    const fresh = this._index && this._indexVer === this.store.shape;   // keep the cached index current instead of rebuilding it per song
+    const before = this.store.shape;   // to keep the cached index current instead of rebuilding it per song
     this.store.upsert({   // registered before the move so the folder watcher doesn't import it twice
       id, syncKey: key, path: dest, origin: 'sync', title, artist, album: meta.album || null,
       durationMs: +meta.durationMs || 0, addedAt: Date.now(), lyricsState: 0,
     });
     try { await fsp.rename(tmp, dest); } catch { await fsp.copyFile(tmp, dest); await fsp.rm(tmp, { force: true }); }
-    if (fresh) this.indexAdd(key, this.store.track(id));
+    this.indexAdd(key, this.store.track(id), before);
     this.forgetRemoval(key);   // sent again on purpose (re-added after it was removed)
     this.emit('received', id);
     return this.send(res, 200, { ok: true });

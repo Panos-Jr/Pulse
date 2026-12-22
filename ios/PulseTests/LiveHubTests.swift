@@ -33,7 +33,7 @@ final class LiveHubTests: XCTestCase {
             hello = try await pub.hello()
         }
         XCTAssertTrue(hello.name.hasPrefix("Pulse on"))
-        XCTAssertEqual(Set(hello.features ?? []), ["download", "search"])
+        XCTAssertEqual(Set(hello.features ?? []), ["download", "search", "gzip", "lite"])
         do { _ = try await pub.pair(code: code == "000000" ? "111111" : "000000", device: "x"); XCTFail("wrong code accepted") }
         catch let e as SyncError { XCTAssertEqual(e.status, 403) }
         let (token, computer) = try await pub.pair(code: code, device: "Test iPhone")

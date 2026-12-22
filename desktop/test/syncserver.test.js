@@ -1,4 +1,5 @@
 // The sync hub over real HTTP: pairing, auth, manifest, uploads, merge, and remote downloads/search.
+const crypto = require('node:crypto');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -209,5 +210,19 @@ test('gzip both ways, and lite metadata: lyrics only travel when the other side 
     r = await merge([{ key: 'Youtube_a', lyricsSynced: '[00:02.00]new', lyricsAt: 80, lyricsKnownAt: 80 }]);
     assert.equal(r.tracks[0].lyricsSame, true);
     assert.equal(h.store.track('Youtube_a').lyricsSynced, '[00:02.00]new');
+  } finally { await h.sync.stop(); }
+});
+
+test('songs uploaded at the same time are all listed right away', async () => {
+  const h = await hub();
+  try {
+    const auth = await paired(h);
+    await fetch(`${h.base}/manifest`, { headers: auth }).then(j);   // the index is built and cached
+    const meta = (i) => Buffer.from(JSON.stringify({ title: `Par ${i}`, artist: 'X', ext: 'mp3' })).toString('base64');
+    await Promise.all(Array.from({ length: 8 }, (_, i) => fetch(`${h.base}/file/C_par${i}`, {
+      method: 'PUT', headers: { ...auth, 'X-Pulse-Meta': meta(i) }, body: crypto.randomBytes(50000 + i * 1000),
+    }).then(j)));
+    const m = await fetch(`${h.base}/manifest`, { headers: auth }).then(j);
+    assert.equal(m.tracks.filter((t) => t.title.startsWith('Par ')).length, 8);
   } finally { await h.sync.stop(); }
 });

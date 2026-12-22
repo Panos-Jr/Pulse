@@ -52,7 +52,7 @@ flowchart LR
 
 Every app can find a cover online or take your own image: [`Artwork`](desktop/src/main/artwork.js#L15) (desktop dialog with a grid of matches and "Choose an image file…"), [`Covers`](android/app/src/main/java/dev/pulse/player/library/Covers.kt#L24) + [`CoverDialog`](android/app/src/main/java/dev/pulse/player/ui/CoverDialog.kt#L30) (Android, system photo picker), [`CoverSheet`](ios/Pulse/Views/CoverSheet.swift#L5) (iPhone, PhotosPicker; also from a long-press on the playing cover). "Find missing artwork" fills every song without one.
 
-A changed cover gets a new file name (so no view shows a stale image) and an `artAt` stamp. Sync carries it like likes and lyrics: the manifest lists `artAt`; after sending and receiving songs, the engine fetches covers that are newer on the other side and uploads its own newer ones with `X-Pulse-Art-At` ([`receiveArt`](desktop/src/main/sync.js#L307) ignores an older one). Hubs and phones from before 1.3 have no `artAt`, which reads as 0.
+A changed cover gets a new file name (so no view shows a stale image) and an `artAt` stamp. Sync carries it like likes and lyrics: the manifest lists `artAt`; after sending and receiving songs, the engine fetches covers that are newer on the other side and uploads its own newer ones with `X-Pulse-Art-At` ([`receiveArt`](desktop/src/main/sync.js#L310) ignores an older one). Hubs and phones from before 1.3 have no `artAt`, which reads as 0.
 
 ## Updates
 
@@ -260,7 +260,7 @@ sequenceDiagram
   I->>H: normal sync (manifest → GET /api/file/:key …)
 ```
 
-- **Hub side:** [`remoteDownload`](desktop/src/main/sync.js#L354), [`remoteJobs`](desktop/src/main/sync.js#L360) and [`remoteSearch`](desktop/src/main/sync.js#L368) call a small `remote` interface that `main.js` wires to the real downloader. `GET /api/hello` advertises `features: ["download","search"]`, so older hubs are detected and the phone asks you to update Pulse on the computer. Jobs started from a phone show "from <device>" in the desktop's Downloads view.
+- **Hub side:** [`remoteDownload`](desktop/src/main/sync.js#L357), [`remoteJobs`](desktop/src/main/sync.js#L363) and [`remoteSearch`](desktop/src/main/sync.js#L371) call a small `remote` interface that `main.js` wires to the real downloader. `GET /api/hello` advertises `features: ["download","search"]`, so older hubs are detected and the phone asks you to update Pulse on the computer. Jobs started from a phone show "from <device>" in the desktop's Downloads view.
 - **State:** [`AppModel`](ios/Pulse/PulseApp.swift#L5) owns everything; the classes are `@Observable` so SwiftUI redraws only what read a changed property. The playback position is a separate [`PlaybackClock`](ios/Pulse/Core/Player.swift#L8), so the 10-per-second updates redraw just the progress bars and lyrics.
 - **Library:** [`Library`](ios/Pulse/Core/Library.swift#L7) keeps songs and playlists in one JSON file (debounced atomic writes), audio in `Documents/Pulse` (visible in the Files app thanks to `UIFileSharingEnabled`), and art in Application Support. Files you drop into that folder are picked up by [`scanFolder`](ios/Pulse/Core/Importer.swift#L51) when the app comes to the foreground; tags and artwork come from AVFoundation ([`add`](ios/Pulse/Core/Importer.swift#L66)), and a same-named `.lrc` becomes lyrics.
 - **Playback:** [`Player`](ios/Pulse/Core/Player.swift#L12) wraps `AVPlayer` with the background-audio mode, a queue with shuffle and repeat, headphone-unplug pause, interruption handling (calls, Siri), and lock-screen / Control Center controls via `MPRemoteCommandCenter` and [`updateNowPlaying`](ios/Pulse/Core/Player.swift#L148).
@@ -629,25 +629,24 @@ Every function and class, by file. Click a name to jump to its line.
 | [`keyOf`](desktop/src/main/sync.js#L189) |  | ── Library as seen by the other device ───────────────── |
 | [`hashOf`](desktop/src/main/sync.js#L198) |  | Content fingerprint of the file itself, so the same file matches on every device whatever its key. Cached until the file changes. */ |
 | [`byKey`](desktop/src/main/sync.js#L211) |  | key → track (first copy wins); this.hashes: content hash → track. Cached until the library changes (or 30 s pass, for files deleted behind Pulse's back): a sync asks for it on every song, and rebuilding it checks every file. |
-| [`indexFresh`](desktop/src/main/sync.js#L224) |  | Whether the cached index is current (nothing added, removed or moved since it was built). */ |
-| [`indexAdd`](desktop/src/main/sync.js#L226) |  | A song just added by sync: into the cached index, instead of rebuilding it (which checks every file) per song. */ |
-| [`find`](desktop/src/main/sync.js#L233) |  | The song a key (or, failing that, a content hash) refers to. */ |
-| [`wireTrack`](desktop/src/main/sync.js#L234) |  | A track in the shared wire format (meta + likes + lyrics + stamps). |
-| [`removedList`](desktop/src/main/sync.js#L245) |  | Songs removed on any device; a removal stops counting once this computer has a copy added after it. */ |
-| [`wirePlaylists`](desktop/src/main/sync.js#L249) |  | Playlists (track ids → sync keys) plus tombstones. |
-| [`manifest`](desktop/src/main/sync.js#L256) |  | lite: lyrics text left out (lyricsAt tells the phone whether it needs them; the merge answer carries the ones it lacks). */ |
-| [`sendFile`](desktop/src/main/sync.js#L262) |  | Streams a song or its art to the phone. |
-| [`receiveFile`](desktop/src/main/sync.js#L271) |  | Streams an upload to a temp file, registers the track, then moves it into the music folder. |
-| [`saveFile`](desktop/src/main/sync.js#L280) |  | Writes an uploaded song into the Pulse folder and registers it (after receiveFile's checks). |
-| [`forgetRemoval`](desktop/src/main/sync.js#L302) |  | A phone sends cover art: for a song it just uploaded, or a cover it changed (X-Pulse-Art-At = when). */ |
-| [`receiveArt`](desktop/src/main/sync.js#L307) |  | Saves uploaded cover art for a known song. |
-| [`merge`](desktop/src/main/sync.js#L326) |  | The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */ |
-| [`remoteDownload`](desktop/src/main/sync.js#L354) |  | ── Remote downloads: the iPhone can't run yt-dlp, so it asks this computer to ── |
-| [`remoteJobs`](desktop/src/main/sync.js#L360) |  | GET /api/jobs: the computer's download queue (newest 50) in a compact form for phones. |
-| [`remoteSearch`](desktop/src/main/sync.js#L368) |  | POST /api/search: runs a YouTube/SoundCloud search with this computer's yt-dlp and returns the hits. |
-| [`applyRemoved`](desktop/src/main/sync.js#L379) |  | Merges another device's removals into ours and removes the songs they name (unless ours was added after). Returns removed ids. */ |
-| [`applyPlaylists`](desktop/src/main/sync.js#L394) |  | Writes merged playlists back (creates, renames, reorders, deletes). |
-| [`unique`](desktop/src/main/sync.js#L413) |  | Non-clobbering file name. |
+| [`indexAdd`](desktop/src/main/sync.js#L228) |  | A song just added by sync (its upsert was the one change after `before`): into the cached index, instead of rebuilding it (which checks every file) per song. If anything else changed meanwhile (songs arriving in parallel), the index is dropped and rebuilt next time; marking it current would hide those songs. |
+| [`find`](desktop/src/main/sync.js#L236) |  | The song a key (or, failing that, a content hash) refers to. */ |
+| [`wireTrack`](desktop/src/main/sync.js#L237) |  | A track in the shared wire format (meta + likes + lyrics + stamps). |
+| [`removedList`](desktop/src/main/sync.js#L248) |  | Songs removed on any device; a removal stops counting once this computer has a copy added after it. */ |
+| [`wirePlaylists`](desktop/src/main/sync.js#L252) |  | Playlists (track ids → sync keys) plus tombstones. |
+| [`manifest`](desktop/src/main/sync.js#L259) |  | lite: lyrics text left out (lyricsAt tells the phone whether it needs them; the merge answer carries the ones it lacks). */ |
+| [`sendFile`](desktop/src/main/sync.js#L265) |  | Streams a song or its art to the phone. |
+| [`receiveFile`](desktop/src/main/sync.js#L274) |  | Streams an upload to a temp file, registers the track, then moves it into the music folder. |
+| [`saveFile`](desktop/src/main/sync.js#L283) |  | Writes an uploaded song into the Pulse folder and registers it (after receiveFile's checks). |
+| [`forgetRemoval`](desktop/src/main/sync.js#L305) |  | A phone sends cover art: for a song it just uploaded, or a cover it changed (X-Pulse-Art-At = when). */ |
+| [`receiveArt`](desktop/src/main/sync.js#L310) |  | Saves uploaded cover art for a known song. |
+| [`merge`](desktop/src/main/sync.js#L329) |  | The phone sends its likes/lyrics/playlists; both sides end up with the newest of each. */ |
+| [`remoteDownload`](desktop/src/main/sync.js#L357) |  | ── Remote downloads: the iPhone can't run yt-dlp, so it asks this computer to ── |
+| [`remoteJobs`](desktop/src/main/sync.js#L363) |  | GET /api/jobs: the computer's download queue (newest 50) in a compact form for phones. |
+| [`remoteSearch`](desktop/src/main/sync.js#L371) |  | POST /api/search: runs a YouTube/SoundCloud search with this computer's yt-dlp and returns the hits. |
+| [`applyRemoved`](desktop/src/main/sync.js#L382) |  | Merges another device's removals into ours and removes the songs they name (unless ours was added after). Returns removed ids. */ |
+| [`applyPlaylists`](desktop/src/main/sync.js#L397) |  | Writes merged playlists back (creates, renames, reorders, deletes). |
+| [`unique`](desktop/src/main/sync.js#L416) |  | Non-clobbering file name. |
 
 #### [`main/syncClient.js`](desktop/src/main/syncClient.js)
 
@@ -2103,4 +2102,4 @@ Every function and class, by file. Click a name to jump to its line.
 | [`Toast`](ios/Pulse/Views/Theme.swift#L49) | class | The capsule message shown at the top. |
 | [`EmptyState`](ios/Pulse/Views/Theme.swift#L59) | class | Icon + title + message for empty lists. |
 
-<sub>1217 functions and classes indexed.</sub>
+<sub>1216 functions and classes indexed.</sub>

@@ -122,11 +122,11 @@ class DesktopLocal {
   async saveIncoming(t, audio, art) {
     const id = S.idForKey(t.key);
     if (this.store.track(id) || this.hub.byKey().has(t.key)) return;   // a retried transfer: never a second copy
-    const fresh = this.hub.indexFresh();
     this.hub.forgetRemoval(t.key);
     const dir = this.store.settings.musicDir; await fsp.mkdir(dir, { recursive: true });
     const ext = /^[a-z0-9]{1,5}$/i.test(t.ext || '') ? t.ext.toLowerCase() : 'm4a';
     const dest = uniqueFile(path.join(dir, P.fileName(t.artist, t.title, ext)));
+    const before = this.store.shape;
     this.store.upsert({
       id, syncKey: t.key, path: dest, origin: 'sync', title: t.title, artist: t.artist, album: t.album || null, durationMs: t.durationMs || 0,
       addedAt: Date.now(), liked: !!t.liked, likedAt: t.likedAt || 0, plays: t.plays || 0,
@@ -134,7 +134,7 @@ class DesktopLocal {
       lyricsState: t.lyricsSynced || t.lyricsPlain ? 1 : 0,
     });
     try { await fsp.rename(audio, dest); } catch { await fsp.copyFile(audio, dest); }
-    if (fresh) this.hub.indexAdd(t.key, this.store.track(id));
+    this.hub.indexAdd(t.key, this.store.track(id), before);
     if (art) await this.attachArt(t.key, art, t.artAt || 0, id);
     this.hub.emit('received', id);
   }
