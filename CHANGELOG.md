@@ -13,6 +13,7 @@ Each section is shown in the apps' update prompt and on the release page.
   - The computer no longer rechecks every file for every song it sends.
   - Android reads all file sizes in one query and skips database writes for songs that didn't change.
   - A phone hosting a phone-to-phone session keeps connections open and serves several songs at once.
+- iPhone: tapping Sync while a sync was already running now runs another sync right after. Before, that request was dropped.
 
 ## 1.3.4
 

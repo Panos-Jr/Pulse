@@ -247,14 +247,14 @@ final class SyncManager {
 
     private func runSync(only: String?) async {
         let list = computers.filter { only == nil || $0.id == only }
-        guard !list.isEmpty else { return }
+        guard !list.isEmpty else { syncing = false; progress = nil; UIApplication.shared.isIdleTimerDisabled = false; return }
         syncing = true; lastError = nil
         progress = SyncProgress(phase: "Connecting")
         UIApplication.shared.isIdleTimerDisabled = true
         let bg = UIApplication.shared.beginBackgroundTask(withName: "Pulse sync")
+        var again = false   // a sync was asked for while this one ran: it follows straight on (syncing stays true)
         defer {
-            syncing = false; progress = nil
-            UIApplication.shared.isIdleTimerDisabled = false
+            if !again { syncing = false; progress = nil; UIApplication.shared.isIdleTimerDisabled = false }
             UIApplication.shared.endBackgroundTask(bg)
         }
         var reached: [String] = [], failures: [String] = [], received = 0, sent = 0
@@ -310,7 +310,8 @@ final class SyncManager {
             defaults.set(lastSync, forKey: "sync.last"); defaults.set(lastResult, forKey: "sync.lastResult")
             setHeld(heldNow)   // what the computers we reached still want removed
         }
-        if pendingSync { pendingSync = false; sync() }
+        // (calling sync() here would see `syncing` still true and drop the request)
+        if pendingSync { pendingSync = false; again = true; syncTask = Task { await runSync(only: nil) } }
     }
 
     // MARK: songs removed on a computer
