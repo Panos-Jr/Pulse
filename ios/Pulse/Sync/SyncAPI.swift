@@ -14,6 +14,7 @@ struct SyncAPI: Sendable {
     private var base: String { "http://\(host.contains(":") ? "[\(host)]" : host):\(port)/api/" }
     private static let session: URLSession = {
         let c = URLSessionConfiguration.default
+        c.httpMaximumConnectionsPerHost = 6   // the engine moves several songs at once over kept-open connections
         c.timeoutIntervalForRequest = 60
         c.timeoutIntervalForResource = 60 * 60
         c.waitsForConnectivity = false
@@ -71,7 +72,13 @@ struct SyncAPI: Sendable {
         guard r.proof == SyncRules.verifyProof(token: token, nonce: nonce) else { throw SyncError(message: "That isn't the computer this phone paired with", status: 0) }
         return r.name
     }
-    func manifest() async throws -> Manifest { try await send(request("manifest", timeout: 120), as: Manifest.self) }
+    /// lite: the song list without lyrics text (hubs that don't know "lite" ignore it and send everything).
+    /// Answers come gzip'd when the hub can; URLSession unzips them.
+    func manifest(lite: Bool = false) async throws -> Manifest {
+        var r = request("manifest", timeout: 120)
+        if lite { r.url = URL(string: base + "manifest?lite=1") }
+        return try await send(r, as: Manifest.self)
+    }
 
     /// Streams a song to a temp file (no memory spike for long mixes).
     func download(_ key: String, to dest: URL) async throws {

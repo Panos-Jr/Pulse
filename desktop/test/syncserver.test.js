@@ -33,7 +33,7 @@ test('pairing, auth and remote downloads', async () => {
   const { sync, base, added } = await hub();
   try {
     const hello = await fetch(`${base}/hello`).then(j);
-    assert.deepEqual(hello.features, ['download', 'search']);
+    assert.deepEqual(hello.features, ['gzip', 'lite', 'download', 'search']);
     assert.equal((await fetch(`${base}/manifest`)).status, 401);
     assert.equal((await fetch(`${base}/pair`, { method: 'POST', body: JSON.stringify({ code: '1', device: 'x' }) })).status, 403);   // not open
     const { code } = sync.startPairing();
@@ -172,5 +172,42 @@ test('the same file under another key is recognised, and a retried upload is sav
     const files = fs.readdirSync(h.store.settings.musicDir).filter((f) => f.includes('New'));
     assert.equal(files.length, 1, files.join(', '));
     assert.equal(Object.keys(h.store.tracks).length, 2);
+  } finally { await h.sync.stop(); }
+});
+
+test('gzip both ways, and lite metadata: lyrics only travel when the other side lacks them', async () => {
+  const zlib = require('node:zlib');
+  const h = await hub();
+  try {
+    const auth = await paired(h);
+    h.store.patch('Youtube_a', { lyricsSynced: '[00:01.00]' + 'la '.repeat(1000), lyricsAt: 50 });
+    // the full manifest is compressed when asked for
+    const raw = await new Promise((ok) => require('node:http').get(`${h.base}/manifest`, { headers: { ...auth, 'Accept-Encoding': 'gzip' } }, (r) => {
+      const c = []; r.on('data', (d) => c.push(d)); r.on('end', () => ok({ enc: r.headers['content-encoding'], body: Buffer.concat(c) }));
+    }));
+    assert.equal(raw.enc, 'gzip');
+    const full = JSON.parse(zlib.gunzipSync(raw.body));
+    assert.match(full.tracks[0].lyricsSynced, /^\[00:01/);
+    assert.ok(full.features.includes('lite'));
+    // lite: no lyrics text, just whether there are some and how new they are
+    const lite = await fetch(`${h.base}/manifest?lite=1`, { headers: auth }).then(j);
+    assert.equal(lite.tracks[0].lyricsSynced, null);
+    assert.equal(lite.tracks[0].hasLyrics, true);
+    assert.equal(lite.tracks[0].lyricsAt, 50);
+    const merge = (tracks) => fetch(`${h.base}/merge`, {   // fetch unzips the answer itself
+      method: 'POST', headers: { ...auth, 'Content-Encoding': 'gzip' },
+      body: zlib.gzipSync(JSON.stringify({ tracks, playlists: [] })),
+    }).then(j);
+    // a phone that already has these lyrics (and sent none): no text back, and the hub's lyrics are kept
+    let r = await merge([{ key: 'Youtube_a', liked: true, likedAt: 99, lyricsAt: 0, lyricsKnownAt: 50 }]);
+    assert.equal(r.tracks[0].lyricsSame, true); assert.equal(r.tracks[0].lyricsSynced, null); assert.equal(r.tracks[0].liked, true);
+    assert.match(h.store.track('Youtube_a').lyricsSynced, /^\[00:01/);
+    // a phone without them gets the text
+    r = await merge([{ key: 'Youtube_a', lyricsAt: 0, lyricsKnownAt: 0 }]);
+    assert.match(r.tracks[0].lyricsSynced, /^\[00:01/);
+    // a phone with newer lyrics sends them and they win
+    r = await merge([{ key: 'Youtube_a', lyricsSynced: '[00:02.00]new', lyricsAt: 80, lyricsKnownAt: 80 }]);
+    assert.equal(r.tracks[0].lyricsSame, true);
+    assert.equal(h.store.track('Youtube_a').lyricsSynced, '[00:02.00]new');
   } finally { await h.sync.stop(); }
 });

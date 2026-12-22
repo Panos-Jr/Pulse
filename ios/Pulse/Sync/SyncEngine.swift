@@ -41,6 +41,8 @@ struct SyncResult: Equatable {
 /// Song deletions never sync, so nothing is ever lost.
 @MainActor
 struct SyncEngine {
+    /// Songs sent or received at once. More helps little on a fast link.
+    static let parallel = 4
     let api: SyncAPI
     let local: SyncLocal
 
@@ -50,7 +52,8 @@ struct SyncEngine {
     /// `held` (neither removed nor sent back) until you choose. Removals made on this phone always go through.
     func run(receiveOnly: Bool = false, confirmRemovals: Bool = false, progress: (SyncProgress) -> Void = { _ in }) async throws -> SyncResult {
         progress(SyncProgress(phase: "Comparing libraries"))
-        let remote = try await api.manifest()
+        let remote = try await api.manifest(lite: true)
+        let lite = (remote.features ?? []).contains("lite")   // lyrics text left out; the merge answer brings the ones we lack
         // 1. songs removed on either side stay removed (a removal made before a copy was added again doesn't count)
         var held: [WireTrack] = []
         if !receiveOnly {
@@ -93,32 +96,52 @@ struct SyncEngine {
         let total = toGet.count + toSend.count
         var done = 0, got = 0, sent = 0, failed = 0
 
-        for t in toGet {
-            try Task.checkCancellation()
-            progress(SyncProgress(phase: "Receiving “\(t.title)”", done: done, total: total))
-            let audio = local.tempFile(t.ext)
-            let art = t.hasArt ? local.tempFile("img") : nil
-            do {
-                try await api.download(t.key, to: audio)
-                var hasArt = false
-                if let art { hasArt = await api.downloadArt(t.key, to: art) }
-                try local.saveIncoming(t, audio: audio, art: hasArt ? art : nil)
-                got += 1
-            } catch is CancellationError { throw CancellationError() } catch { failed += 1 }
-            try? FileManager.default.removeItem(at: audio)
-            if let art { try? FileManager.default.removeItem(at: art) }
-            done += 1
-        }
-        for t in toSend {
-            try Task.checkCancellation()
-            progress(SyncProgress(phase: "Sending “\(t.title)”", done: done, total: total))
-            do {
-                guard let file = local.audioFile(t.key) else { throw SyncError(message: "missing file", status: 0) }
-                try await api.upload(t, file: file)
-                if t.hasArt, let (data, mime) = local.art(t.key) { try? await api.uploadArt(t.key, data: data, mime: mime, artAt: t.artAt ?? 0) }
-                sent += 1
-            } catch is CancellationError { throw CancellationError() } catch { failed += 1 }
-            done += 1
+        // Songs move `parallel` at a time: one at a time, every song waits a round trip or more for the last one
+        enum Outcome { case got, sent, failed }
+        try await withThrowingTaskGroup(of: Outcome.self) { group in
+            var running = 0
+            func tally(_ o: Outcome) {
+                done += 1
+                switch o { case .got: got += 1; case .sent: sent += 1; case .failed: failed += 1 }
+            }
+            for t0 in toGet {
+                try Task.checkCancellation()
+                if running >= Self.parallel, let o = try await group.next() { running -= 1; tally(o) }
+                // lite: the lyrics text comes with the merge, so the stamp waits until then (else the merge would think we have them)
+                var t = t0
+                if lite && t.lyricsSynced == nil && t.lyricsPlain == nil { t.lyricsAt = 0 }
+                progress(SyncProgress(phase: "Receiving “\(t.title)”", done: done, total: total))
+                running += 1
+                let song = t
+                group.addTask { @MainActor in
+                    let t = song
+                    let audio = local.tempFile(t.ext)
+                    let art = t.hasArt ? local.tempFile("img") : nil
+                    defer { try? FileManager.default.removeItem(at: audio); if let art { try? FileManager.default.removeItem(at: art) } }
+                    do {
+                        try await api.download(t.key, to: audio)
+                        var hasArt = false
+                        if let art { hasArt = await api.downloadArt(t.key, to: art) }
+                        try local.saveIncoming(t, audio: audio, art: hasArt ? art : nil)
+                        return .got
+                    } catch is CancellationError { throw CancellationError() } catch { return .failed }
+                }
+            }
+            for t in toSend {
+                try Task.checkCancellation()
+                if running >= Self.parallel, let o = try await group.next() { running -= 1; tally(o) }
+                progress(SyncProgress(phase: "Sending “\(t.title)”", done: done, total: total))
+                running += 1
+                group.addTask { @MainActor in
+                    do {
+                        guard let file = local.audioFile(t.key) else { throw SyncError(message: "missing file", status: 0) }
+                        try await api.upload(t, file: file)
+                        if t.hasArt, let (data, mime) = local.art(t.key) { try? await api.uploadArt(t.key, data: data, mime: mime, artAt: t.artAt ?? 0) }
+                        return .sent
+                    } catch is CancellationError { throw CancellationError() } catch { return .failed }
+                }
+            }
+            while let o = try await group.next() { tally(o) }
         }
 
         // Covers changed since the last sync (found online or picked by hand): the newest one wins
@@ -143,7 +166,20 @@ struct SyncEngine {
                               failed: failed, computer: remote.name ?? "the other phone")
         }
         progress(SyncProgress(phase: "Merging likes, lyrics & playlists", done: done, total: total))
-        let merged = try await api.merge(tracks: await local.tracks().map(\.meta), playlists: local.playlists(), removed: local.removed())
+        var remoteAt: [String: Int64] = [:]
+        for t in remote.tracks { remoteAt[t.key] = t.lyricsAt }
+        var outgoing: [WireMeta] = []
+        for m in await local.tracks() {
+            var x = m.meta
+            if lite {
+                // send our lyrics only when they're newer than the hub's (or it lacks this song); say which ones we have
+                let newer = m.lyricsAt > (remoteAt[m.key] ?? -1) && x.hasLyrics
+                if !newer { x.lyricsSynced = nil; x.lyricsPlain = nil; x.lyricsAt = 0 }
+                x.lyricsKnownAt = m.lyricsAt
+            }
+            outgoing.append(x)
+        }
+        let merged = try await api.merge(tracks: outgoing, playlists: local.playlists(), removed: local.removed())
         if let r = merged.removed { await local.applyRemoved(r.filter { !heldKeys.contains($0.key) }) }
         local.applyMeta(merged.tracks)
         local.applyPlaylists(merged.playlists)
@@ -248,12 +284,19 @@ final class IOSSyncLocal: SyncLocal {
     func applyMeta(_ merged: [WireMeta]) {
         for m in merged {
             guard let t = track(forKey: m.key) else { continue }
+            // lyricsSame (lite merge): ours are still the newest; the hub left the text out
+            let same = m.lyricsSame == true
+            let synced = same ? t.lyricsSynced : m.lyricsSynced, plain = same ? t.lyricsPlain : m.lyricsPlain
+            let unchanged = t.liked == m.liked && t.likedAt == m.likedAt && t.plays >= m.plays && t.lyricsSynced == synced
+                && t.lyricsPlain == plain && t.lyricsOffsetMs == m.lyricsOffsetMs && t.lyricsAt == m.lyricsAt
+            if unchanged { continue }   // a library change per song would redraw the list thousands of times
+            let hasLyrics = (synced?.isEmpty == false) || (plain?.isEmpty == false)
             library.update(t.id) {
                 $0.liked = m.liked; $0.likedAt = m.likedAt; $0.plays = max($0.plays, m.plays)
-                $0.lyricsSynced = m.lyricsSynced; $0.lyricsPlain = m.lyricsPlain; $0.lyricsOffsetMs = m.lyricsOffsetMs; $0.lyricsAt = m.lyricsAt
-                if m.hasLyrics { $0.lyricsState = .found }
+                $0.lyricsSynced = synced; $0.lyricsPlain = plain; $0.lyricsOffsetMs = m.lyricsOffsetMs; $0.lyricsAt = m.lyricsAt
+                if hasLyrics { $0.lyricsState = .found }
             }
-            if m.hasLyrics { library.writeLrc(t.id) }
+            if hasLyrics && !same { library.writeLrc(t.id) }
         }
     }
     func applyPlaylists(_ merged: [WirePlaylist]) {

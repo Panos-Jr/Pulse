@@ -28,6 +28,15 @@ files.forEach((f, i) => {
   else store.upsert({ id: `Local_${TAG}2`, origin: 'import', path: dest, title: TAG === 'desk' ? 'Imported On Desktop' : `Imported On ${Tag}`, artist: 'Someone', durationMs: 30000 });
 });
 store.createPlaylist(`${Tag} Mix`, [`Youtube_${TAG}1`, `Local_${TAG}2`]);
+// Benchmarks (android SyncBench): BENCH_SONGS songs of BENCH_KB each, with BENCH_LYRICS characters of synced lyrics
+const benchN = +process.env.BENCH_SONGS || 0;
+for (let i = 0; i < benchN; i++) {
+  const dest = path.join(music, `bench-${i}.m4a`);
+  fs.writeFileSync(dest, require('node:crypto').randomBytes((+process.env.BENCH_KB || 1) * 1024));
+  const words = Array.from({ length: Math.ceil((+process.env.BENCH_LYRICS || 0) / 40) }, (_, l) => `[00:${String(l % 60).padStart(2, '0')}.00]line ${l} of song ${i} la la la`).join('\n');
+  store.upsert({ id: `Youtube_bench${i}`, origin: 'download', path: dest, title: `Bench Song ${i}`, artist: 'Bench Artist', durationMs: 200000,
+    plays: i % 7, ...(words && { lyricsSynced: words, lyricsAt: 1000 + i, lyricsState: 1 }) });
+}
 store.flush();
 // Stand-in downloader so phone apps can test remote download / search against this hub
 const remote = {

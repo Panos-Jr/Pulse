@@ -9,6 +9,9 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { pipeline } = require('node:stream/promises');
+const zlib = require('node:zlib');
+/** What this hub understands beyond protocol 1: gzip'd JSON both ways, and "lite" metadata (lyrics only when they changed). */
+const FEATURES = ['gzip', 'lite'];
 const P = require('./parse');
 const S = require('./syncCore');
 
@@ -96,15 +99,21 @@ class SyncServer extends EventEmitter {
 
   // ── HTTP ─────────────────────────────────────────────────
   send(res, code, body) {
-    const data = Buffer.from(JSON.stringify(body));
-    res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': data.length });
+    let data = Buffer.from(JSON.stringify(body));
+    const headers = { 'Content-Type': 'application/json' };
+    // song lists with lyrics compress ~8x; anything small isn't worth it
+    if (data.length > 2048 && /\bgzip\b/.test(res.req?.headers['accept-encoding'] || '')) { data = zlib.gzipSync(data, { level: 6 }); headers['Content-Encoding'] = 'gzip'; }
+    headers['Content-Length'] = data.length;
+    res.writeHead(code, headers);
     res.end(data);
   }
   fail(res, code, msg) { if (!res.headersSent) this.send(res, code, { error: msg }); else res.destroy(); }
   async json(req, limit = 64 * 1024 * 1024) {
     const chunks = []; let n = 0;
     for await (const c of req) { n += c.length; if (n > limit) throw new Error('Body too large'); chunks.push(c); }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    let buf = Buffer.concat(chunks);
+    if (/gzip/.test(req.headers['content-encoding'] || '')) buf = zlib.gunzipSync(buf, { maxOutputLength: limit });
+    return JSON.parse(buf.toString('utf8') || '{}');
   }
   device(req) {
     const m = /^Bearer (\S+)$/.exec(req.headers.authorization || '');
@@ -119,19 +128,20 @@ class SyncServer extends EventEmitter {
     if (parts[0] !== 'api') return this.fail(res, 404, 'Not found');
     const route = `${req.method} ${parts[1] || ''}`;
 
-    if (route === 'GET hello') return this.send(res, 200, { app: 'pulse', protocol: PROTOCOL, name: this.name, version: this.version, features: this.remote ? ['download', 'search'] : [] });
+    if (route === 'GET hello') return this.send(res, 200, { app: 'pulse', protocol: PROTOCOL, name: this.name, version: this.version, features: [...FEATURES, ...(this.remote ? ['download', 'search'] : [])] });
     if (route === 'POST pair') return this.pair(req, res);
     if (route === 'POST verify') return this.verify(req, res);
 
     const dev = this.device(req);
     if (!dev) return this.fail(res, 401, 'Not paired');
     const label = dev.name || 'phone';
+    const isNew = !this.active.has(dev.id);
     this.active.set(dev.id, { device: label, since: Date.now() });
     clearTimeout(this._activeT); this._activeT = setTimeout(() => { this.active.clear(); this.changed(); }, 8000);
-    this.changed();
+    if (isNew) this.changed();   // once per sync, not once per song
 
     switch (route) {
-      case 'GET manifest': return this.send(res, 200, this.manifest());
+      case 'GET manifest': return this.send(res, 200, this.manifest({ lite: u.searchParams.get('lite') === '1' }));
       case 'GET file': return this.sendFile(res, parts[2], 'path');
       case 'GET art': return this.sendFile(res, parts[2], 'art');
       case 'PUT file': return this.receiveFile(req, res, parts[2]);
@@ -194,8 +204,12 @@ class SyncServer extends EventEmitter {
     this.store.patch(t.id, { hash, hashSig: sig });
     return hash;
   }
-  /** key → track (first copy wins); this.hashes: content hash → track. */
+  /**
+   * key → track (first copy wins); this.hashes: content hash → track. Cached until the library changes (or 30 s pass,
+   * for files deleted behind Pulse's back): a sync asks for it on every song, and rebuilding it checks every file.
+   */
   byKey() {
+    if (this._index && this._indexVer === this.store.shape && Date.now() - this._indexAt < 30000) { this.hashes = this._hashes; return this._index; }
     const m = new Map(); const h = new Map();
     for (const t of Object.values(this.store.tracks)) {
       if (!t.path || !fs.existsSync(t.path)) continue;
@@ -203,17 +217,19 @@ class SyncServer extends EventEmitter {
       const x = this.hashOf(t); if (x && !h.has(x)) h.set(x, t);
     }
     this.hashes = h;
+    Object.assign(this, { _index: m, _hashes: h, _indexVer: this.store.shape, _indexAt: Date.now() });
     return m;
   }
   /** The song a key (or, failing that, a content hash) refers to. */
   find(map, key, hash) { return map.get(key) || (hash && this.hashes?.get(hash)) || null; }
-  wireTrack(key, t) {
+  wireTrack(key, t, lite = false) {
     let size = 0; try { size = fs.statSync(t.path).size; } catch {}
     return {
       key, hash: this.hashOf(t), addedAt: t.addedAt || 0,
       title: t.title, artist: t.artist, album: t.album || null, durationMs: t.durationMs || 0, ext: P.ext(t.path), size, hasArt: !!t.art, artAt: t.artAt || 0,
       liked: !!t.liked, likedAt: t.likedAt || 0, plays: t.plays || 0,
-      lyricsSynced: t.lyricsSynced || null, lyricsPlain: t.lyricsPlain || null, lyricsOffsetMs: t.lyricsOffsetMs || 0, lyricsAt: t.lyricsAt || 0,
+      lyricsSynced: lite ? null : t.lyricsSynced || null, lyricsPlain: lite ? null : t.lyricsPlain || null,
+      lyricsOffsetMs: t.lyricsOffsetMs || 0, lyricsAt: t.lyricsAt || 0, ...(lite && { hasLyrics: !!(t.lyricsSynced || t.lyricsPlain) }),
     };
   }
   /** Songs removed on any device; a removal stops counting once this computer has a copy added after it. */
@@ -227,9 +243,11 @@ class SyncServer extends EventEmitter {
     const dead = Object.entries(this.store.data.playlistTombstones || {}).map(([id, at]) => ({ id, name: '', keys: [], createdAt: 0, updatedAt: 0, deletedAt: at }));
     return [...live, ...dead];
   }
-  manifest() {
+  /** lite: lyrics text left out (lyricsAt tells the phone whether it needs them; the merge answer carries the ones it lacks). */
+  manifest({ lite = false } = {}) {
     const map = this.byKey();
-    return { name: this.name, protocol: PROTOCOL, addresses: this.reachable(), tracks: [...map.entries()].map(([k, t]) => this.wireTrack(k, t)), playlists: this.wirePlaylists(map), removed: this.removedList(map) };
+    const tracks = [...map.entries()].map(([k, t]) => this.wireTrack(k, t, lite));
+    return { name: this.name, protocol: PROTOCOL, features: FEATURES, addresses: this.reachable(), tracks, playlists: this.wirePlaylists(map), removed: this.removedList(map) };
   }
 
   async sendFile(res, key, field) {
@@ -259,11 +277,17 @@ class SyncServer extends EventEmitter {
     const dir = this.store.settings.musicDir; await fsp.mkdir(dir, { recursive: true });
     const dest = unique(path.join(dir, P.fileName(artist, title, ext)));
     const id = S.idForKey(key);
+    const fresh = this._index && this._indexVer === this.store.shape;   // keep the cached index current instead of rebuilding it per song
     this.store.upsert({   // registered before the move so the folder watcher doesn't import it twice
       id, syncKey: key, path: dest, origin: 'sync', title, artist, album: meta.album || null,
       durationMs: +meta.durationMs || 0, addedAt: Date.now(), lyricsState: 0,
     });
     try { await fsp.rename(tmp, dest); } catch { await fsp.copyFile(tmp, dest); await fsp.rm(tmp, { force: true }); }
+    if (fresh) {
+      const t = this.store.track(id); this._index.set(key, t);
+      const h = this.hashOf(t); if (h && !this._hashes.has(h)) this._hashes.set(h, t);
+      this._indexVer = this.store.shape;
+    }
     this.forgetRemoval(key);   // sent again on purpose (re-added after it was removed)
     this.emit('received', id);
     return this.send(res, 200, { ok: true });
@@ -308,7 +332,9 @@ class SyncServer extends EventEmitter {
       const patch = { liked: m.liked, likedAt: m.likedAt, plays: m.plays, lyricsSynced: m.lyricsSynced, lyricsPlain: m.lyricsPlain, lyricsOffsetMs: m.lyricsOffsetMs, lyricsAt: m.lyricsAt };
       if (m.lyricsSynced || m.lyricsPlain) patch.lyricsState = 1;
       this.store.patch(t.id, patch);
-      out.push({ key: r.key, ...m });
+      // lite phones say which lyrics they have (lyricsKnownAt): when that's still the newest, don't send the text back
+      if (r.lyricsKnownAt != null && m.lyricsAt === r.lyricsKnownAt) out.push({ key: r.key, ...m, lyricsSynced: null, lyricsPlain: null, lyricsSame: true });
+      else out.push({ key: r.key, ...m });
     }
     const merged = S.mergePlaylists(this.wirePlaylists(map), body.playlists || []);
     this.applyPlaylists(merged, map);

@@ -59,7 +59,10 @@ class Store extends EventEmitter {
   // ── tracks ──
   get tracks() { return this.data.tracks; }
   track(id) { return this.data.tracks[id]; }
+  /** Goes up whenever songs are added, removed or moved (not for likes, plays or lyrics): sync caches its index on it. */
+  shape = 0;
   upsert(t) {
+    this.shape++;
     const prev = this.data.tracks[t.id] || {};
     this.data.tracks[t.id] = { plays: 0, liked: false, lyricsState: 0, lyricsOffsetMs: 0, addedAt: Date.now(), ...prev, ...t };
     this.save();
@@ -67,11 +70,13 @@ class Store extends EventEmitter {
   }
   patch(id, patch) {
     if (!this.data.tracks[id]) return null;
+    if ('path' in patch) this.shape++;
     Object.assign(this.data.tracks[id], patch);
     this.save();
     return this.data.tracks[id];
   }
   remove(ids) {
+    this.shape++;
     const set = new Set(ids);
     for (const id of ids) delete this.data.tracks[id];
     for (const p of this.data.playlists) { const n = p.trackIds.length; p.trackIds = p.trackIds.filter((x) => !set.has(x)); if (p.trackIds.length !== n) p.updatedAt = Date.now(); }

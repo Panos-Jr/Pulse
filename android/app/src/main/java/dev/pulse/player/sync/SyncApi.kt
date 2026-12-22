@@ -17,11 +17,22 @@ class SyncApi(val host: String, val port: Int, private val token: String? = null
     private fun url(path: String) = URL("http://${if (host.contains(':')) "[$host]" else host}:$port/api/$path")
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
+    /**
+     * Connections are kept open and reused (no disconnect() after a request that was read to the end): on a slow link
+     * a new connection per song costs a round trip, and a cold connection starts slow.
+     */
     private fun open(path: String, method: String = "GET", timeout: Int = 15_000): HttpURLConnection =
         (url(path).openConnection() as HttpURLConnection).apply {
             requestMethod = method; connectTimeout = 6_000; readTimeout = timeout
             token?.let { setRequestProperty("Authorization", "Bearer $it") }
         }
+
+    /** The body as text, unzipped if the other side compressed it. */
+    private fun HttpURLConnection.text(): String {
+        val raw = inputStream
+        val input = if (contentEncoding?.contains("gzip") == true) java.util.zip.GZIPInputStream(raw, 64 * 1024) else raw
+        return input.bufferedReader().use { it.readText() }
+    }
 
     private fun HttpURLConnection.check(): HttpURLConnection {
         val code = responseCode
@@ -30,10 +41,16 @@ class SyncApi(val host: String, val port: Int, private val token: String? = null
         disconnect()
         throw SyncError(msg?.takeIf { it.isNotBlank() } ?: "HTTP $code", code)
     }
-    private fun HttpURLConnection.json(): JSONObject = check().inputStream.bufferedReader().use { JSONObject(it.readText()) }.also { disconnect() }
-    private fun postJson(path: String, body: JSONObject, timeout: Int = 60_000): JSONObject = open(path, "POST", timeout).run {
-        doOutput = true; setRequestProperty("Content-Type", "application/json")
-        val bytes = body.toString().toByteArray(); setFixedLengthStreamingMode(bytes.size)
+    private fun HttpURLConnection.json(): JSONObject = JSONObject(check().text())
+    /** gzip: compress the body (only when the other side said it understands it). */
+    private fun postJson(path: String, body: JSONObject, timeout: Int = 60_000, gzip: Boolean = false): JSONObject = open(path, "POST", timeout).run {
+        doOutput = true; setRequestProperty("Content-Type", "application/json"); setRequestProperty("Accept-Encoding", "gzip")
+        var bytes = body.toString().toByteArray()
+        if (gzip && bytes.size > 2048) {
+            bytes = java.io.ByteArrayOutputStream().also { b -> java.util.zip.GZIPOutputStream(b).use { it.write(bytes) } }.toByteArray()
+            setRequestProperty("Content-Encoding", "gzip")
+        }
+        setFixedLengthStreamingMode(bytes.size)
         outputStream.use { it.write(bytes) }
         json()
     }
@@ -61,17 +78,18 @@ class SyncApi(val host: String, val port: Int, private val token: String? = null
     fun pair(code: String, device: String): Pair<String, String> =
         postJson("pair", JSONObject().put("code", code.filter(Char::isDigit)).put("device", device)).let { it.getString("token") to it.optString("name") }
 
-    fun manifest(): Manifest = Manifest.from(open("manifest", timeout = 120_000).json())
+    /** lite: ask for the song list without lyrics text (hubs that don't know "lite" ignore it and send everything). */
+    fun manifest(lite: Boolean = false): Manifest =
+        Manifest.from(open(if (lite) "manifest?lite=1" else "manifest", timeout = 120_000).apply { setRequestProperty("Accept-Encoding", "gzip") }.json())
 
     fun download(key: String, dest: File) = open("file/${enc(key)}", timeout = 60_000).check().run {
-        inputStream.use { input -> dest.outputStream().use { input.copyTo(it, 64 * 1024) } }
-        disconnect()
+        inputStream.use { input -> dest.outputStream().use { input.copyTo(it, 256 * 1024) } }
     }
 
     fun downloadArt(key: String, dest: File): Boolean = open("art/${enc(key)}").run {
-        if (responseCode != 200) { disconnect(); return false }
+        if (responseCode != 200) { runCatching { errorStream?.use { it.readBytes() } }; return false }   // read to the end: the connection stays usable
         inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
-        disconnect(); true
+        true
     }
 
     fun upload(t: WireTrack, input: InputStream, length: Long) = open("file/${enc(t.key)}", "PUT", 120_000).run {
@@ -81,7 +99,7 @@ class SyncApi(val host: String, val port: Int, private val token: String? = null
         setRequestProperty("X-Pulse-Meta", Base64.getEncoder().encodeToString(meta.toString().toByteArray()))
         setRequestProperty("Content-Type", "application/octet-stream")
         setFixedLengthStreamingMode(length)
-        outputStream.use { out -> input.copyTo(out, 64 * 1024) }
+        outputStream.use { out -> input.copyTo(out, 256 * 1024) }
         json()
     }
 
@@ -94,10 +112,10 @@ class SyncApi(val host: String, val port: Int, private val token: String? = null
     }
 
     /** Sends this phone's likes/lyrics/playlists; the hub keeps the newest of each and returns the result. */
-    fun merge(tracks: List<WireTrack>, playlists: List<WirePlaylist>, removed: List<Removal> = emptyList()): Manifest = postJson(
+    fun merge(tracks: List<WireTrack>, playlists: List<WirePlaylist>, removed: List<Removal> = emptyList(), gzip: Boolean = false): Manifest = postJson(
         "merge",
         JSONObject().put("tracks", JSONArray(tracks.map { it.toJson() })).put("playlists", JSONArray(playlists.map { it.toJson() }))
             .put("removed", JSONArray(removed.map { it.toJson() })),
-        timeout = 120_000,
+        timeout = 120_000, gzip = gzip,
     ).let { Manifest.from(it.put("name", "")) }
 }

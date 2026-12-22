@@ -114,6 +114,10 @@ struct WireMeta: Codable, Equatable {
     var lyricsOffsetMs: Int64 = 0
     var lyricsAt: Int64 = 0
     var plays: Int = 0
+    /// Lite merge: the lyrics version this phone has, so the hub only sends text it lacks.
+    var lyricsKnownAt: Int64? = nil
+    /// In a lite merge answer: the phone's lyrics are still the newest; keep them (the text was left out).
+    var lyricsSame: Bool? = nil
     var hasLyrics: Bool { (lyricsSynced?.isEmpty == false) || (lyricsPlain?.isEmpty == false) }
 
     init(key: String, liked: Bool = false, likedAt: Int64 = 0, lyricsSynced: String? = nil, lyricsPlain: String? = nil, lyricsOffsetMs: Int64 = 0, lyricsAt: Int64 = 0, plays: Int = 0) {
@@ -131,6 +135,7 @@ struct WireMeta: Codable, Equatable {
         lyricsOffsetMs = try c.decodeIfPresent(Int64.self, forKey: .lyricsOffsetMs) ?? 0
         lyricsAt = try c.decodeIfPresent(Int64.self, forKey: .lyricsAt) ?? 0
         plays = try c.decodeIfPresent(Int.self, forKey: .plays) ?? 0
+        lyricsSame = try c.decodeIfPresent(Bool.self, forKey: .lyricsSame)
     }
 }
 
@@ -148,7 +153,8 @@ struct RemoteAddress: Codable, Equatable, Hashable { var host: String; var port:
 /// A song removed on some device; every device keeps the list so it doesn't come back.
 struct Removal: Codable, Equatable, Hashable { var key: String; var at: Int64 }
 /// removed is nil when the other side is an older version that doesn't pass removals on.
-struct Manifest: Decodable { var name: String?; var addresses: [RemoteAddress]?; var tracks: [WireTrack]; var playlists: [WirePlaylist]; var removed: [Removal]? }
+/// features: what the other side understands ("lite": lyrics text only when needed).
+struct Manifest: Decodable { var name: String?; var addresses: [RemoteAddress]?; var tracks: [WireTrack]; var playlists: [WirePlaylist]; var removed: [Removal]?; var features: [String]? }
 struct MergeResult: Decodable { var tracks: [WireMeta]; var playlists: [WirePlaylist]; var removed: [Removal]? }
 
 /// A download running on the computer.

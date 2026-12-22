@@ -37,6 +37,26 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
         return size to (name?.let(LocalNames::ext)?.takeIf { it.isNotBlank() } ?: "m4a")
     }
 
+    /**
+     * Size and extension of every song in a single MediaStore query. Asking file by file costs two system calls per
+     * song, and a sync lists the library several times: seconds of work on a big library even when nothing changed.
+     */
+    private fun infoAll(tracks: List<Track>): Map<String, Pair<Long, String>> {
+        val byMediaId = HashMap<Long, Pair<Long, String>>()
+        runCatching {
+            cr.query(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(android.provider.MediaStore.Audio.Media._ID, android.provider.MediaStore.Audio.Media.SIZE, android.provider.MediaStore.Audio.Media.DISPLAY_NAME),
+                null, null, null)?.use { c ->
+                while (c.moveToNext()) byMediaId[c.getLong(0)] = c.getLong(1) to (c.getString(2)?.let(LocalNames::ext)?.takeIf { it.isNotBlank() } ?: "m4a")
+            }
+        }
+        return tracks.associate { t ->
+            val uri = uriOf(t)
+            val fast = if (uri.scheme == "content" && uri.authority == "media") runCatching { byMediaId[android.content.ContentUris.parseId(uri)] }.getOrNull() else null
+            t.id to (fast?.takeIf { it.first > 0 } ?: info(t))   // not in MediaStore (or no size there yet): ask the file
+        }
+    }
+
     /** Content fingerprint, cached in the database until the file's size changes. */
     private suspend fun hashOf(t: Track, size: Long): String? {
         if (t.contentHash != null && t.hashSize == size) return t.contentHash
@@ -61,8 +81,10 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
 
     override suspend fun tracks(): List<WireTrack> = withContext(Dispatchers.IO) {
         keyToTrack.clear(); idToKey.clear()
-        dao.all().filter { it.uri.isNotEmpty() || it.filePath.isNotEmpty() }.mapNotNull { t ->
-            val (size, ext) = info(t)
+        val all = dao.all().filter { it.uri.isNotEmpty() || it.filePath.isNotEmpty() }
+        val infos = infoAll(all)
+        all.mapNotNull { t ->
+            val (size, ext) = infos[t.id] ?: (-1L to "m4a")
             if (size <= 0) return@mapNotNull null                  // file gone or unreadable
             val key = keyOf(t, size) ?: return@mapNotNull null
             if (t.syncKey != key) dao.setSyncKey(t.id, key)          // hashed once, then cached
@@ -151,7 +173,13 @@ class AndroidSyncLocal(private val app: PulseApp) : SyncLocal {
     override suspend fun applyMeta(merged: List<WireTrack>) = withContext(Dispatchers.IO) {
         for (m in merged) {
             val t = keyToTrack[m.key] ?: continue
-            dao.applySynced(t.id, m.liked, m.likedAt, m.plays, m.lyricsSynced, m.lyricsPlain, m.lyricsOffsetMs, m.lyricsAt)
+            // lyricsSame: the hub left the text out because ours is still the newest
+            val synced = if (m.lyricsSame) t.lyricsSynced else m.lyricsSynced
+            val plain = if (m.lyricsSame) t.lyricsPlain else m.lyricsPlain
+            val unchanged = t.liked == m.liked && t.likedAt == m.likedAt && t.plays == m.plays && t.lyricsSynced == synced &&
+                t.lyricsPlain == plain && t.lyricsOffsetMs == m.lyricsOffsetMs && t.lyricsAt == m.lyricsAt
+            if (unchanged) continue   // a database write per song would redraw the library thousands of times
+            dao.applySynced(t.id, m.liked, m.likedAt, m.plays, synced, plain, m.lyricsOffsetMs, m.lyricsAt)
         }
     }
 

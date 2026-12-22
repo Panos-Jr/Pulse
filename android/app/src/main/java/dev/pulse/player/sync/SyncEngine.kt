@@ -1,7 +1,15 @@
 package dev.pulse.player.sync
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 /** What the engine needs from the phone's library (Android implementation: AndroidSyncLocal; tests use a fake). */
 interface SyncLocal {
@@ -48,6 +56,9 @@ data class SyncResult(
  * merge likes, lyrics and playlists (newest edit wins). Songs removed on any device are removed everywhere
  * (the removal list travels with every sync), and the same file is matched by its content whatever its key.
  */
+/** Songs sent or received at once. More helps little on a fast link and hurts a phone's storage. */
+const val PARALLEL = 4
+
 class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
     /**
      * receiveOnly: a phone sharing a selection ("send" session): take its songs and playlists, send nothing back,
@@ -59,7 +70,8 @@ class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
      */
     suspend fun run(receiveOnly: Boolean = false, confirmRemovals: Boolean = false, onProgress: (SyncProgress) -> Unit = {}): SyncResult {
         onProgress(SyncProgress("Comparing libraries"))
-        val remote = api.manifest()
+        val remote = withContext(Dispatchers.IO) { api.manifest(lite = true) }
+        val lite = "lite" in remote.features   // the hub left lyrics text out; the merge answer brings the ones we lack
         // 1. songs removed on either side stay removed (a removal made before a copy was added again doesn't count)
         var held = emptyList<WireTrack>()
         if (!receiveOnly) {
@@ -91,34 +103,44 @@ class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
         val total = toGet.size + toSend.size
         var done = 0; var got = 0; var sent = 0; var failed = 0
 
-        for (t in toGet) {
-            onProgress(SyncProgress("Receiving “${t.title}”", done, total))
-            val audio = local.tempFile(t.ext)
-            val art = if (t.hasArt) local.tempFile("img") else null
-            try {
-                api.download(t.key, audio)
-                val hasArt = art != null && runCatching { api.downloadArt(t.key, art) }.getOrDefault(false)
-                local.saveIncoming(t, audio, if (hasArt) art else null)
-                got++
-            } catch (e: Exception) {
-                failed++
-            } finally {
-                audio.delete(); art?.delete()
-            }
-            done++
+        // Songs move PARALLEL at a time: one at a time, every song waits a round trip or more for the last one to finish
+        val doneN = AtomicInteger(); val gotN = AtomicInteger(); val sentN = AtomicInteger(); val failedN = AtomicInteger()
+        val gate = Semaphore(PARALLEL)
+        val report = { phase: String -> synchronized(this) { onProgress(SyncProgress(phase, doneN.get(), total)) } }
+        coroutineScope {
+            val gets = toGet.map { t0 -> async(Dispatchers.IO) { gate.withPermit {
+                // lite: the lyrics text comes with the merge, so the stamp waits until then (else the merge would think we have them)
+                val t = if (lite && t0.lyricsSynced == null && t0.lyricsPlain == null) t0.copy(lyricsAt = 0) else t0
+                report("Receiving “${t.title}”")
+                val audio = local.tempFile(t.ext)
+                val art = if (t.hasArt) local.tempFile("img") else null
+                try {
+                    api.download(t.key, audio)
+                    val hasArt = art != null && runCatching { api.downloadArt(t.key, art) }.getOrDefault(false)
+                    local.saveIncoming(t, audio, if (hasArt) art else null)
+                    gotN.incrementAndGet()
+                } catch (e: Exception) {
+                    failedN.incrementAndGet()
+                } finally {
+                    audio.delete(); art?.delete()
+                }
+                doneN.incrementAndGet()
+            } } }
+            val sends = toSend.map { t -> async(Dispatchers.IO) { gate.withPermit {
+                report("Sending “${t.title}”")
+                try {
+                    val (input, len) = local.openAudio(t.key)
+                    input.use { api.upload(t, it, len) }
+                    if (t.hasArt) local.art(t.key)?.let { (bytes, mime) -> runCatching { api.uploadArt(t.key, bytes, mime, t.artAt) } }
+                    sentN.incrementAndGet()
+                } catch (e: Exception) {
+                    failedN.incrementAndGet()
+                }
+                doneN.incrementAndGet()
+            } } }
+            (gets + sends).awaitAll()
         }
-        for (t in toSend) {
-            onProgress(SyncProgress("Sending “${t.title}”", done, total))
-            try {
-                val (input, len) = local.openAudio(t.key)
-                input.use { api.upload(t, it, len) }
-                if (t.hasArt) local.art(t.key)?.let { (bytes, mime) -> runCatching { api.uploadArt(t.key, bytes, mime, t.artAt) } }
-                sent++
-            } catch (e: Exception) {
-                failed++
-            }
-            done++
-        }
+        done = doneN.get(); got = gotN.get(); sent = sentN.get(); failed = failedN.get()
 
         // Covers changed since the last sync (found online or picked by hand): the newest one wins
         val theirs = remote.tracks.associateBy { it.key }
@@ -141,7 +163,14 @@ class SyncEngine(private val api: SyncApi, private val local: SyncLocal) {
             return SyncResult(got, 0, remote.playlists.count { it.deletedAt == null }, failed, remote.name)
         }
         onProgress(SyncProgress("Merging likes, lyrics & playlists", done, total))
-        val merged = api.merge(local.tracks(), local.playlists(), local.removed())
+        val remoteByKey = remote.tracks.associateBy { it.key }
+        val outgoing = local.tracks().map { m ->
+            if (!lite) m
+            // lite: send our lyrics only when they're newer than the hub's (or it has none of this song); say which we have
+            else if (m.lyricsAt > (remoteByKey[m.key]?.lyricsAt ?: -1) && (m.lyricsSynced != null || m.lyricsPlain != null)) m.copy(lyricsKnownAt = m.lyricsAt)
+            else m.copy(lyricsSynced = null, lyricsPlain = null, lyricsAt = 0, lyricsKnownAt = m.lyricsAt)
+        }
+        val merged = withContext(Dispatchers.IO) { api.merge(outgoing, local.playlists(), local.removed(), gzip = "gzip" in remote.features) }
         merged.removed?.let { all -> local.applyRemoved(all.filter { it.key !in heldKeys }) }
         local.applyMeta(merged.tracks)
         local.applyPlaylists(merged.playlists)

@@ -77,52 +77,63 @@ final class PhoneHost {
         }
     }
 
+    /// One connection, many requests (keep-alive): a new connection per song costs a round trip and a slow start.
+    /// Connections are served at the same time (each waits on the network, not on the others).
     private func serve(_ c: NWConnection) async {
         defer { c.cancel() }
-        do {
-            var buf = Data()
-            var headerEnd: Range<Data.Index>?
-            while headerEnd == nil {
-                guard let d = try await receive(c) else { return }
-                buf.append(d)
-                headerEnd = buf.range(of: Data("\r\n\r\n".utf8))
-                if buf.count > 64 * 1024 && headerEnd == nil { return }
+        var buf = Data()   // bytes received but not used yet (the start of the next request)
+        while true {
+            do {
+                var headerEnd = buf.range(of: Data("\r\n\r\n".utf8))
+                while headerEnd == nil {
+                    guard let d = try await receive(c) else { return }
+                    buf.append(d)
+                    headerEnd = buf.range(of: Data("\r\n\r\n".utf8))
+                    if buf.count > 64 * 1024 && headerEnd == nil { return }
+                }
+                let head = String(decoding: buf[..<headerEnd!.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+                let first = head[0].split(separator: " ").map(String.init)
+                guard first.count >= 2 else { return }
+                var headers: [String: String] = [:]
+                for h in head.dropFirst() { if let i = h.firstIndex(of: ":") { headers[h[..<i].lowercased()] = h[h.index(after: i)...].trimmingCharacters(in: .whitespaces) } }
+                var req = Request(method: first[0], path: String(first[1].split(separator: "?")[0]), headers: headers)
+                req.length = Int(headers["content-length"] ?? "") ?? 0
+                var rest = Data(buf[headerEnd!.upperBound...])
+                // bodies: songs stream to a temp file, everything else (JSON) stays in memory
+                if req.method == "PUT" {
+                    let url = local.tempFile("part")
+                    FileManager.default.createFile(atPath: url.path, contents: nil)
+                    let fh = try FileHandle(forWritingTo: url)
+                    var got = min(rest.count, req.length)
+                    try fh.write(contentsOf: rest.prefix(req.length)); rest = Data(rest.dropFirst(req.length))
+                    while got < req.length, let d = try await receive(c) {
+                        let take = min(d.count, req.length - got)
+                        try fh.write(contentsOf: d.prefix(take)); got += take
+                        if take < d.count { rest.append(d.dropFirst(take)) }
+                    }
+                    try fh.close()
+                    req.file = url
+                } else {
+                    guard req.length <= 64 * 1024 * 1024 else { throw Fail(status: 413, message: "Too large") }
+                    while rest.count < req.length, let d = try await receive(c) { rest.append(d) }
+                    req.body = Data(rest.prefix(req.length)); rest = Data(rest.dropFirst(req.length))
+                }
+                buf = rest
+                defer { if let f = req.file { try? FileManager.default.removeItem(at: f) } }
+                let res: Response
+                do { res = try await route(req) } catch let f as Fail { res = .json(f.status, Self.json(["error": f.message])) }
+                try await respond(c, res)
+                if headers["connection"]?.lowercased() == "close" || finished { return }
+            } catch {
+                try? await respond(c, .json(500, Self.json(["error": "\(error.localizedDescription)"])))
+                return
             }
-            let head = String(decoding: buf[..<headerEnd!.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
-            let first = head[0].split(separator: " ").map(String.init)
-            guard first.count >= 2 else { return }
-            var headers: [String: String] = [:]
-            for h in head.dropFirst() { if let i = h.firstIndex(of: ":") { headers[h[..<i].lowercased()] = h[h.index(after: i)...].trimmingCharacters(in: .whitespaces) } }
-            var req = Request(method: first[0], path: String(first[1].split(separator: "?")[0]), headers: headers)
-            req.length = Int(headers["content-length"] ?? "") ?? 0
-            var rest = buf[headerEnd!.upperBound...]
-            // bodies: songs stream to a temp file, everything else (JSON) stays in memory
-            if req.method == "PUT" {
-                let url = local.tempFile("part")
-                FileManager.default.createFile(atPath: url.path, contents: nil)
-                let fh = try FileHandle(forWritingTo: url)
-                var got = rest.count
-                try fh.write(contentsOf: rest)
-                while got < req.length, let d = try await receive(c) { try fh.write(contentsOf: d); got += d.count }
-                try fh.close()
-                req.file = url
-            } else {
-                guard req.length <= 64 * 1024 * 1024 else { throw Fail(status: 413, message: "Too large") }
-                while rest.count < req.length, let d = try await receive(c) { rest.append(d) }
-                req.body = Data(rest)
-            }
-            defer { if let f = req.file { try? FileManager.default.removeItem(at: f) } }
-            let res: Response
-            do { res = try await route(req) } catch let f as Fail { res = .json(f.status, Self.json(["error": f.message])) }
-            try await respond(c, res)
-        } catch {
-            try? await respond(c, .json(500, Self.json(["error": "\(error.localizedDescription)"])))
         }
     }
 
     private func respond(_ c: NWConnection, _ r: Response) async throws {
         func head(_ status: Int, _ type: String, _ len: Int) -> Data {
-            Data("HTTP/1.1 \(status) \(status < 400 ? "OK" : "Error")\r\nContent-Type: \(type)\r\nContent-Length: \(len)\r\nConnection: close\r\n\r\n".utf8)
+            Data("HTTP/1.1 \(status) \(status < 400 ? "OK" : "Error")\r\nContent-Type: \(type)\r\nContent-Length: \(len)\r\nConnection: keep-alive\r\n\r\n".utf8)
         }
         switch r {
         case let .json(s, d): try await send(c, head(s, "application/json", d.count) + d)

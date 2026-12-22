@@ -15,6 +15,10 @@ data class WireTrack(
     val hash: String? = null,
     /** When this device got the song; a removal made before that no longer applies to it. */
     val addedAt: Long = 0,
+    /** Lite merge (see SyncEngine): the lyrics version this phone has, so the hub only sends text it lacks. */
+    val lyricsKnownAt: Long? = null,
+    /** In a lite merge answer: the phone's lyrics are still the newest; keep them (the text was left out). */
+    val lyricsSame: Boolean = false,
 ) {
     fun toJson() = JSONObject().apply {
         put("key", key); put("title", title); put("artist", artist); put("album", album ?: JSONObject.NULL)
@@ -23,6 +27,7 @@ data class WireTrack(
         put("lyricsSynced", lyricsSynced ?: JSONObject.NULL); put("lyricsPlain", lyricsPlain ?: JSONObject.NULL)
         put("lyricsOffsetMs", lyricsOffsetMs); put("lyricsAt", lyricsAt); put("artAt", artAt)
         put("hash", hash ?: JSONObject.NULL); put("addedAt", addedAt)
+        lyricsKnownAt?.let { put("lyricsKnownAt", it) }
     }
     companion object {
         fun from(o: JSONObject) = WireTrack(
@@ -31,7 +36,7 @@ data class WireTrack(
             hasArt = o.optBoolean("hasArt"), liked = o.optBoolean("liked"), likedAt = o.optLong("likedAt"), plays = o.optInt("plays"),
             lyricsSynced = o.str("lyricsSynced"), lyricsPlain = o.str("lyricsPlain"),
             lyricsOffsetMs = o.optLong("lyricsOffsetMs"), lyricsAt = o.optLong("lyricsAt"), artAt = o.optLong("artAt"),
-            hash = o.str("hash"), addedAt = o.optLong("addedAt"),
+            hash = o.str("hash"), addedAt = o.optLong("addedAt"), lyricsSame = o.optBoolean("lyricsSame"),
         )
     }
 }
@@ -84,10 +89,13 @@ data class Manifest(
     val name: String, val tracks: List<WireTrack>, val playlists: List<WirePlaylist>, val addresses: List<Endpoint> = emptyList(),
     /** null: the other side is an older version that doesn't pass removals on. */
     val removed: List<Removal>? = null,
+    /** What the other side understands: "gzip" (compressed JSON both ways), "lite" (lyrics only when needed). */
+    val features: Set<String> = emptySet(),
 ) {
     companion object {
         fun from(o: JSONObject) = Manifest(
             removed = if (o.has("removed")) Removal.list(o.optJSONArray("removed")) else null,
+            features = o.optJSONArray("features")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: emptySet(),
             addresses = o.optJSONArray("addresses")?.let { a -> (0 until a.length()).map { Endpoint.from(a.getJSONObject(it)) } } ?: emptyList(),
             name = o.str("name") ?: "Computer",
             tracks = o.optJSONArray("tracks")?.let { a -> (0 until a.length()).map { WireTrack.from(a.getJSONObject(it)) } } ?: emptyList(),

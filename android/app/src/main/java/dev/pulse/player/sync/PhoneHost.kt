@@ -74,19 +74,29 @@ class PhoneHost(
         }
     }
 
+    /**
+     * One connection, many requests (keep-alive): a new connection per song costs a round trip and a slow start.
+     * Requests on different connections run at the same time; only the session's state is locked, not the transfers.
+     */
     private fun handle(sock: Socket) {
-        sock.soTimeout = 120_000
-        val input = BufferedInputStream(sock.getInputStream())
-        val out = sock.getOutputStream()
-        val line = readLine(input) ?: return
-        val (method, target) = line.split(' ').let { (it.getOrNull(0) ?: "") to (it.getOrNull(1) ?: "/") }
-        val headers = HashMap<String, String>()
-        while (true) { val h = readLine(input) ?: break; if (h.isEmpty()) break; val i = h.indexOf(':'); if (i > 0) headers[h.substring(0, i).trim().lowercase()] = h.substring(i + 1).trim() }
-        val len = headers["content-length"]?.toLongOrNull() ?: 0
-        val req = Req(method, target.substringBefore('?'), headers, LimitedStream(input, len), len)
-        try { synchronized(lock) { route(req, out) } }
-        catch (e: HttpFail) { send(out, e.code, JSONObject().put("error", e.message)) }
-        catch (e: Exception) { runCatching { send(out, 500, JSONObject().put("error", e.message ?: "Error")) } }
+        sock.soTimeout = 120_000; sock.tcpNoDelay = true
+        val input = BufferedInputStream(sock.getInputStream(), 64 * 1024)
+        val out = java.io.BufferedOutputStream(sock.getOutputStream(), 64 * 1024)
+        while (true) {
+            val line = readLine(input) ?: return
+            if (line.isEmpty()) continue
+            val (method, target) = line.split(' ').let { (it.getOrNull(0) ?: "") to (it.getOrNull(1) ?: "/") }
+            val headers = HashMap<String, String>()
+            while (true) { val h = readLine(input) ?: break; if (h.isEmpty()) break; val i = h.indexOf(':'); if (i > 0) headers[h.substring(0, i).trim().lowercase()] = h.substring(i + 1).trim() }
+            val len = headers["content-length"]?.toLongOrNull() ?: 0
+            val req = Req(method, target.substringBefore('?'), headers, LimitedStream(input, len), len)
+            try { route(req, out) }
+            catch (e: HttpFail) { send(out, e.code, JSONObject().put("error", e.message)) }
+            catch (e: Exception) { runCatching { send(out, 500, JSONObject().put("error", e.message ?: "Error")) } }
+            out.flush()
+            runCatching { req.body.skip(Long.MAX_VALUE) }   // whatever the route didn't read: the next request starts after it
+            if (headers["connection"].equals("close", ignoreCase = true) || finished) return
+        }
     }
 
     private class HttpFail(val code: Int, msg: String) : Exception(msg)
@@ -96,15 +106,20 @@ class PhoneHost(
             if (left <= 0) return -1
             val n = i.read(b, off, minOf(len.toLong(), left).toInt()); if (n > 0) left -= n; return n
         }
+        override fun skip(n: Long): Long {
+            var skipped = 0L; val buf = ByteArray(64 * 1024)
+            while (left > 0 && skipped < n) { val r = read(buf, 0, buf.size); if (r < 0) break; skipped += r }
+            return skipped
+        }
     }
 
     private fun send(out: OutputStream, code: Int, json: JSONObject) {
         val body = json.toString().toByteArray()
-        out.write("HTTP/1.1 $code ${if (code < 400) "OK" else "Error"}\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+        out.write("HTTP/1.1 $code ${if (code < 400) "OK" else "Error"}\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\nConnection: keep-alive\r\n\r\n".toByteArray())
         out.write(body); out.flush()
     }
     private fun sendStream(out: OutputStream, mime: String, input: InputStream, length: Long) {
-        out.write("HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nContent-Length: $length\r\nConnection: close\r\n\r\n".toByteArray())
+        out.write("HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nContent-Length: $length\r\nConnection: keep-alive\r\n\r\n".toByteArray())
         input.use { it.copyTo(out, 256 * 1024) }; out.flush()
     }
     private fun bodyJson(r: Req): JSONObject {
@@ -121,30 +136,32 @@ class PhoneHost(
         when ("${r.method} $what") {
             "GET hello" -> return send(out, 200, JSONObject().put("app", "pulse").put("protocol", 1).put("name", name)
                 .put("kind", "phone").put("mode", mode.wire).put("features", JSONArray()))
-            "POST pair" -> return pair(r, out)
+            "POST pair" -> return synchronized(lock) { pair(r, out) }
         }
         if (finished) throw HttpFail(410, "This session has ended")
         val auth = r.headers["authorization"]?.removePrefix("Bearer ")?.trim()
         if (token == null || auth != token) throw HttpFail(401, "Not paired")
         when ("${r.method} $what") {
-            "GET manifest" -> send(out, 200, manifest())
+            "GET manifest" -> send(out, 200, synchronized(lock) { manifest() })
             "GET file" -> {
                 val key = arg ?: throw HttpFail(400, "Bad key")
-                if (!allowed(key)) throw HttpFail(404, "Unknown song")
-                val (input, len) = runBlocking { local.openAudio(key) }
-                servedFiles++; onEvent(Event.Activity("Sending songs…"))
-                sendStream(out, "application/octet-stream", input, len)
+                val (input, len) = synchronized(lock) {
+                    if (!allowed(key)) throw HttpFail(404, "Unknown song")
+                    servedFiles++; onEvent(Event.Activity("Sending songs…"))
+                    runBlocking { local.openAudio(key) }
+                }
+                sendStream(out, "application/octet-stream", input, len)   // the transfer itself isn't locked
             }
             "GET art" -> {
                 val key = arg ?: throw HttpFail(400, "Bad key")
-                val a = if (allowed(key)) runBlocking { local.art(key) } else null
+                val a = synchronized(lock) { if (allowed(key)) runBlocking { local.art(key) } else null }
                 if (a == null) throw HttpFail(404, "No art")
                 sendStream(out, a.second, a.first.inputStream(), a.first.size.toLong())
             }
             "PUT file" -> receiveFile(r, out, arg)
-            "PUT art" -> receiveArt(r, out, arg)
-            "POST merge" -> merge(r, out)
-            "POST done" -> {
+            "PUT art" -> synchronized(lock) { receiveArt(r, out, arg) }
+            "POST merge" -> synchronized(lock) { merge(r, out) }
+            "POST done" -> synchronized(lock) {
                 send(out, 200, JSONObject().put("ok", true))
                 finished = true
                 onEvent(Event.Finished(received = gotFiles, sent = servedFiles))
@@ -194,13 +211,15 @@ class PhoneHost(
         val ext = meta.optString("ext").lowercase().takeIf { Regex("^[a-z0-9]{1,5}$").matches(it) } ?: "m4a"
         val tmp = local.tempFile(ext)
         try {
-            tmp.outputStream().use { r.body.copyTo(it, 256 * 1024) }
+            tmp.outputStream().use { r.body.copyTo(it, 256 * 1024) }   // not locked: several uploads arrive at once
             if (tmp.length() != r.length) throw HttpFail(400, "Upload was cut off")
             val t = WireTrack(key = key, title = meta.optString("title", "Unknown").take(300), artist = meta.optString("artist", "Unknown artist").take(300),
                 album = meta.str("album"), durationMs = meta.optLong("durationMs"), ext = ext, size = tmp.length())
             val hash = meta.str("hash")
-            if (hash == null || hash !in known) { if (known.add(key)) runBlocking { local.saveIncoming(t.copy(hash = hash), tmp, null); hash?.let(known::add) } }
-            gotFiles++; onEvent(Event.Activity("Receiving songs…"))
+            synchronized(lock) {
+                if (hash == null || hash !in known) { if (known.add(key)) runBlocking { local.saveIncoming(t.copy(hash = hash), tmp, null); hash?.let(known::add) } }
+                gotFiles++; onEvent(Event.Activity("Receiving songs…"))
+            }
         } finally { tmp.delete() }
         send(out, 200, JSONObject().put("ok", true))
     }
